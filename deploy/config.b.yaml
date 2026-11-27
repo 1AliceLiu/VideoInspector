@@ -17,7 +17,7 @@ model:
       violation: no_harness
     vest_cls:
       kind: classifier
-      source: models/vest/E3_yolo26s-cls_448px_s20261117_E2_conservative_nosuit_black_20261118_105021/weights/E3_yolo26s-cls_448px_s20261117_E2_conservative_nosuit_black_deploy.pt
+      source: models/vest/yolo26scls_ppeVest_20261126/E3_yolo26s-cls_448px_s20261117_E2_conservative_nosuit_black_hard_20261126_122808_deploy.pt
       uid: 6
       violation: no_vest
     smoke:
