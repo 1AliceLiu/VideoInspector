@@ -260,6 +260,24 @@ cameras:
   enabled: true
   active_rules:
   - smoking
+- id: '1894'
+  name: Camera 1894
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/14135
+  enabled: true
+  active_rules:
+  - no_helmet
+- id: '2887'
+  name: Camera 2887
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/14197
+  enabled: true
+  active_rules:
+  - no_helmet
+- id: '2057'
+  name: Camera 2057
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/14144
+  enabled: true
+  active_rules:
+  - no_helmet
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
