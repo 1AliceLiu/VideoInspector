@@ -242,16 +242,42 @@ cameras:
   enabled: true
   active_rules:
   - no_helmet
-  - no_vest
-  - smoking
 - id: '1453'
   name: '1453'
   rtsp_url: rtsp://118.140.234.166:8554/dahua1001485
   enabled: true
   active_rules:
   - no_helmet
-  - no_vest
-  - smoking
+- id: '1457'
+  name: '1457'
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1001484
+  enabled: true
+  active_rules:
+  - no_helmet
+- id: '1446'
+  name: '1446'
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1001486
+  enabled: true
+  active_rules:
+  - no_helmet
+- id: '1450'
+  name: '1450'
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1001487
+  enabled: true
+  active_rules:
+  - no_helmet
+- id: '1456'
+  name: '1456'
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1001488
+  enabled: true
+  active_rules:
+  - no_helmet
+- id: '1458'
+  name: '1458'
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1001490
+  enabled: true
+  active_rules:
+  - no_helmet
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
