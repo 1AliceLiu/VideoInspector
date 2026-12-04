@@ -1,399 +1,365 @@
 # 告警按目标追踪确认（Per-Track Alert）
 
-- 状态：**方案已完善（8 hit + 合规候选确认 + LOST buffer + 临界保护）；未改代码、未改配置、未实测**
+- 状态：**方案已修订；仅更新本文档，未改运行代码、未改部署配置、未实测**
 - 日期：2026-12-04
-- 适用规则：`no_helmet`、`no_vest`、`no_harness`、`smoking` 等按人判定的规则
-- **确认条件已定：同一目标累计 8 个“明确违规”观测；连续确认合规才清零，unknown 按帧有限容忍。** 见 §6。
+- v1 范围：仅 `no_helmet`；其它违规规则及 presence 型区域入侵保持现有状态机。
+- 核心语义：**同一目标的有效违规命中达到规则阈值；有效 helmet 立即打断，unknown 不加分且有硬有效期。**
+- 本文中的时间初值是回放起点，不是已验证的生产参数；目标关联、推理新鲜度及性能须通过 §7 验证。
 
-## 1. 背景：当前机制的问题
+## 1. 背景与目标
 
-当前 `server/alert/manager.py::_RuleState` 是：
+当前 `server/alert/manager.py::_RuleState` 按“摄像头 × 规则”维护计数：有违规对象则 +1，无违规对象则 -1，达到 `min_detection_count` 后进入冷却。它不是严格连续帧确认，也不要求命中来自同一人。
 
-```text
-摄像头 × 规则
-```
+当前 no_helmet 的 `min_detection_count=8`、`cooldown_seconds=60`、`attribute_threshold=0.5`。A 的 4 个命中帧与 B 的 4 个命中帧可能被拼成一次报警；A 报警后的摄像头级冷却也可能压制 B。
 
-每个规则一个 `_consecutive_hits` 计数器：
+v1 改为同一轨迹内的时序确认，并约束：
 
-- 本帧有违规属性 → `+1`
-- 本帧没有 → `-1`（不是清零，容忍偶发漏检）
-- 累计到 `min_detection_count` → 报警，随后进入 `cooldown_seconds`
-- 冷却结束后从 0 重新累计
+- 不同目标不能拼计数、共享冷却；同一帧多人分别处理，每人每规则至多计一次。
+- 同一人的有效 head / helmet 交替不报警，不能为了凑第 8 次忽略合规反证。
+- 只追踪到人、只有预测框、缓存标签、没有收到新帧，都不构成新的违规证据。
+- 已有命中必须足够新；unknown、LOST、恢复均不能延长旧证据寿命。
+- tracker ID 是轨迹标识，不是人员身份的绝对证明；v1 不做跨新 ID 的证据或冷却继承。
+- 违规属性和 webhook 仍只输出违规，不新增“helmet 告警”。
+- 保留显式配置回退，不因某一目标缺 ID 就混入摄像头级累计。
+- 缓存证据图是判定时可取得的最新缓存帧，可能是 N−k；历史出现过 N−1，不代表架构保证固定滞后一帧。
 
-当前 no_helmet 配置：
+## 2. 观测语义：先解决同帧冲突，再进入计数
 
-```yaml
-no_helmet:
-  cooldown_seconds: 60
-  min_detection_count: 8
-  attribute_threshold: 0.5
-```
+### 2.1 对外只输出 violation，内部保留 helmet / unknown 的区别
 
-这套机制存在的问题：
+“只输出违规属性”可以保留；**删除原来的 compliant 候选、连续两帧合规确认和临界保护机制**。但不能把“没有违规属性”直接等同于“确认戴帽”：它也可能是漏检或遮挡。
 
-1. **不是按人累计**：A 命中 4 帧、B 命中 4 帧，也会拼成 8 帧触发；报警不能表达“某个人持续违规”。
-2. **摄像头级冷却会吞人**：A 触发后的 60 秒冷却期间，B 连续违规也不会报。
-3. **持续性不等于当前帧**：计数器容忍间歇漏检，但并不知道“这 8 帧是不是同一个人”。
-4. **误报会累计**：小目标/深色头盔的边界抖动可以凑够 8 帧，导致摄像头级误报。
-5. **证据帧滞后**：告警保存的是 `frame_cache` 的 N-1 帧；判定帧是 N，`evidence` 日志会显示 `delta_fn=1`。视觉上可能出现“证据图是 helmet、判定帧是 head”的差异。
+probe 在完整汇总同帧检测后，对每个有效 tracked person 的 no_helmet 规则只提交一次内部观测：
 
-## 2. 目标
+| 内部观测 | 证据条件 | `ObjectMeta.attributes` 中的 no_helmet | 计数处理 |
+|---|---|---|---|
+| `violation` | 新鲜、有效且归属明确的 head；同一头部没有合格 helmet | 有 | 增加 1 |
+| `helmet` | 新鲜、有效且明确属于该目标头部的 helmet，包括满足条件的 head/helmet 冲突 | 无 | **立即清零尚未触发的违规累计** |
+| `unknown` | 无足够新鲜证据、归属不清、遮挡、仅预测框或检测未执行 | 无 | 不增加，也不刷新证据时效 |
 
-把告警语义从“这个摄像头最近 8 帧有违规”改成：
+`helmet` 是内部穿戴观测，不是新增违规属性或告警类型；无需在 webhook 中输出“合规对象”。这一区分只服务于正确的时序确认与排障。
 
-> **这个摄像头里的某个具体目标，持续处于违规状态。**
+**同帧 head + 合格 helmet：按 helmet 处理，不输出 no_helmet，并清零该目标的待确认累计。**不能先把 head 送入 manager 触发，再处理同帧 helmet。
 
-同时必须满足：
+### 2.2 有效检测与归属
 
-- 同一目标累计 8 个“明确违规”观测；连续确认合规才清零，unknown 按帧有限容忍；不同目标不能拼计数。
-- 目标连续确认明确合规时，立即打断本次违规确认；单帧 helmet 候选不清零。
-- 目标遮挡/漏检/只有追踪预测框时，不增加违规证据；短暂容忍，超时清空。
-- 目标离场、轨迹失效、断流后，旧累计不能继承给**另一个目标**；只有同一目标的短时 ID 切换/离场返回，才允许在 TTL 内按时空匹配重关联。
-- 冷却按 `目标 × 规则` 维护，不能因为 A 在冷却而吞掉 B。
-- 保留可回退开关；tracker 不可用时退回当前行为。
+- head 的置信度门限沿用该规则的 `attribute_threshold`，当前为 0.5。
+- 同一头部同时有 head / helmet 时，沿用 helmet conf ≥ 0.5 且覆盖 head 面积 ≥ 50% 的冲突抑制门限。
+- **仅有 helmet、没有 head 也可以输出内部 `helmet`**，前提是能够独立确认它属于该目标头部；不能要求裸头 head 框必然同时存在。
+- head 与 helmet 必须关联到同一人的同一头部。手持头盔、旁人的头盔、一个 person 框内落入的旁人 head 不能直接拿来判断本人的穿戴。
+- “中心点落在 person 框内”不是多人重叠时充分的归属规则。关联需一对一；存在竞争候选、多个头部或无法消解的归属冲突时输出 unknown，不让同一部件框被多个目标重复使用。
+- helmet 不达门限或未覆盖对应 head，不能压制一个归属明确的有效 head；若连归属也不确定，则是 unknown，而非明确违规。
+- helmet-only 的头部位置关联方法及空间阈值，须结合现有 person/head/helmet 框制定并用标注回放验证；未验证前不得宣称上述输入契约已实现。
 
-## 3. 核心设计
+单帧有效 helmet 立即打断是本次采用的取舍：优先不把矛盾观测解释成持续违规。代价是误检 helmet 也可能打断真实违规，须通过回放量化，而不是用“已到 7 次”来推断 helmet 更可能错误。
 
-### 3.1 状态键
+## 3. 按目标状态与有效期
 
-```text
-(source_id, track_id, rule_name)
-```
+### 3.1 状态键和阈值
 
-- `source_id`：摄像头/管线源编号。
-- `track_id`：DeepStream `nvtracker` 输出的目标 ID。
-- `rule_name`：`no_helmet` / `no_vest` / ...。
-
-不同 target、不同规则的状态完全隔离。
-
-### 3.2 每帧观测：违规 / 合规候选 / 明确合规 / 不确定
-
-probe 对每个 tracked person、每条活跃规则输出 `violation` / `compliant` / `unknown`；manager 再把 `compliant` 分成“单帧合规候选”和“连续确认合规”。
-
-| probe 观测 | manager 判定 | 处理 |
-|---|---|---|
-| **明确违规**：同一 target 的有效 head（head conf≥0.5，中心在 person 内），且没有合格 helmet 覆盖 | `violation` | 若 `head_grace_frames > 0`，消耗 1 帧宽限，不增加；否则 `evidence_count += 1` |
-| **合规候选**：单帧合格 helmet 覆盖该 head（helmet conf≥0.5，覆盖 head≥50%） | `compliant`（候选） | 不增加违规证据；`candidate_count += 1`；**不立即清零**；若 `evidence_count < confirm_hits - 1`，给 1 帧 head 宽限；若已到 7 次，下一帧 head 直接计第 8 次 |
-| **明确合规**：连续 `compliant_confirm_hits` 帧合格 helmet | `compliant`（确认） | **清零** evidence/candidate/grace，重新确认 |
-| **不确定**：head 漏检、遮挡、只有追踪预测框、分类器无有效输出 | `unknown` | 不增加；连续 unknown 帧超过容忍上限则清零 |
-
-关键约束：
-
-> **不能因为 tracker 还保留着这个人的框，就默认他仍然违规。**
-> 否则只是把“摄像头级误报累计”变成“人员级误报累计”。
-
-> **单帧 helmet 可能是误检，不能立刻清掉前面 7 次违规证据。**
-> 单帧只算“合规候选”，不直接清零；未到 7 次时给 1 帧 head 宽限，已到 7 次时下一帧 head 直接计第 8 次；连续确认后才清零。
->
-> 为什么 7 次时不再给宽限：已经接近确认，单帧 helmet 更可能是误检；这时给宽限会把第 8 次拖后，甚至因为人离场而丢掉，正是要避免的情况。真正戴头盔会连续出现，交给“连续 2 帧确认”处理。
-
-### 3.3 状态机草案（已定：8 个确认 hit + 合规候选确认）
-
-每帧观测（含 unknown）更新 `last_seen_at` / `last_bbox`；进入 LOST 后不再更新。
+进程内状态键为：
 
 ```text
-state = {
-  track_id, rule,
-  status: VIOLATING | COMPLIANT | UNKNOWN | LOST,
-  last_seen_at, last_bbox, # 最后观测时间/框；LOST 重关联用
-  last_hit_frame,          # 上一次违规 hit 的处理帧号
-  unknown_frames,
-  evidence_count,          # 同一 target 的明确违规 hit 数
-  compliant_candidate_hits,# 连续合格 helmet 帧数
-  head_grace_frames,       # 单帧 helmet 候选后的 1 帧 head 宽限（仅 evidence<7）
-  cooldown_until
-}
+(stream_epoch, source_id, track_id, rule_name)
 ```
 
-每帧：
+- `stream_epoch` 在流重置、tracker 重置或管线重建时变化，防止帧号或数值 ID 复用。
+- `track_id` 为有效的 tracker 原始 ID；`rule_name` 保留内部规则名，包括按摄像头生成的规则。
+- no_helmet 规则识别须使用现有基础算法映射，不能只比较内部名称是否恰好等于 `no_helmet`，遗漏 `__cam__...` 规则。
+- 确认次数直接使用 `rule.min_detection_count`，当前 no_helmet 为 8；不另加一个全局 `confirm_hits` 覆盖现有配置。
+- 按摄像头配置的阈值继续生效。no_vest 的 15、no_harness 的 5、smoking 的 3 等现有阈值不因本方案改变。
+
+### 3.2 证据数量与新鲜度分开约束
+
+采用“有效 hit 数量确认”，不改成固定的墙钟连续 1.5 秒；但**不采用墙钟连续确认，不等于旧证据可以无限保留**。
+
+每个目标规则保存：
+
+- `evidence_count`、`first_hit_at`、`last_hit_at`：本段真实违规证据。
+- `last_frame_number`：同一流 epoch 下去重，重复或倒退帧不能再次计数。
+- `cooldown_until`：通知冷却，与证据是否清零分开。
+
+时效使用本进程单调时钟：
+
+1. `now - last_hit_at > max_evidence_gap_seconds`：距离最后真实 hit 过久，清零。
+2. `now - first_hit_at > max_evidence_age_seconds`：整段累计过旧，清零。
+3. 下一观测到达时，**先检查过期，再处理本帧**；没有帧时由现有健康检查/清理节拍驱动同一过期检查。
+4. unknown、预测框、LOST 恢复、元数据重复挂载均不得改写真实 hit 的时间。
+5. helmet、区域退出、已确认轨迹终止会立即结束待确认累计；均不取消仍有效的通知冷却。
+
+两个时间初值暂取 1.0 秒和 5.0 秒，仅用于回放。固定帧数不能固定实际容忍时间；完全无帧时更不会推进帧计数。低 FPS 下能否在有效期内取得足够 hit，必须列入验收，不能宣称降帧永远只会延迟报警而不会影响确认。
+
+### 3.3 最小语义参考
+
+以下代码仅用于说明单个目标规则的计数、去重、过期与冷却顺序，不是运行代码。输入已完成目标归属、区域门控和推理新鲜度检查；helmet / head 同帧冲突也已在 probe 解决。
 
 ```python
-if now < cooldown_until:
-    return  # 该目标该规则冷却中
+def new_state():
+    return dict(evidence_count=0, first_hit_at=None, last_hit_at=None,
+                last_frame_number=-1, cooldown_until=0.0)
 
-if observation == violation:
-    if head_grace_frames > 0:
-        # 单帧 helmet 候选后的第一帧 head 不计数，避免严格交替累计
-        head_grace_frames -= 1
-        compliant_candidate_hits = 0
-        unknown_frames = 0
-        return
-    if evidence_count > 0 and frame_index - last_hit_frame > max_evidence_gap_frames:
-        reset_evidence()       # 活跃目标长时间没有违规命中，清零
-    last_hit_frame = frame_index
-    unknown_frames = 0
-    compliant_candidate_hits = 0
-    evidence_count += 1
-    if evidence_count >= confirm_hits:   # confirm_hits = 8
-        报警
-        cooldown_until = now + rule.cooldown_seconds
-        reset_evidence()
 
-elif observation == compliant:
-    compliant_candidate_hits += 1
-    unknown_frames = 0
-    if compliant_candidate_hits >= compliant_confirm_hits:  # 建议 2
-        reset_evidence()       # 明确合规：清零
-        head_grace_frames = 0
-    elif evidence_count < confirm_hits - 1:
-        head_grace_frames = 1  # 未到临界点：给 1 帧 head 宽限，避免严格交替累计
-    else:
-        head_grace_frames = 0  # 已 7 次：单帧候选不能挡第 8 次，只有连续确认才清零
+def reset_evidence(state):
+    state.update(evidence_count=0, first_hit_at=None, last_hit_at=None)
 
-else:  # unknown
-    unknown_frames += 1
-    compliant_candidate_hits = 0
-    head_grace_frames = 0
-    if unknown_frames > unknown_grace_frames:
-        reset_evidence()       # 遮挡/只有预测框，不能续命
+
+def expire_evidence(state, now, max_gap_seconds=1.0, max_age_seconds=5.0):
+    if state["evidence_count"] and (
+        now - state["last_hit_at"] > max_gap_seconds
+        or now - state["first_hit_at"] > max_age_seconds
+    ):
+        reset_evidence(state)
+
+
+def advance(state, observation, now, frame_number, min_hits=8,
+            cooldown_seconds=60.0, max_gap_seconds=1.0, max_age_seconds=5.0):
+    expire_evidence(state, now, max_gap_seconds, max_age_seconds)
+    if frame_number <= state["last_frame_number"]:
+        return False
+    state["last_frame_number"] = frame_number
+    if observation == "helmet":
+        reset_evidence(state)
+        return False
+    if now < state["cooldown_until"]:
+        reset_evidence(state)
+        return False
+    if observation != "violation":
+        return False
+    if not state["evidence_count"]:
+        state["first_hit_at"] = now
+    state["last_hit_at"] = now
+    state["evidence_count"] += 1
+    if state["evidence_count"] < min_hits:
+        return False
+    state["cooldown_until"] = now + cooldown_seconds
+    reset_evidence(state)
+    return True
 ```
 
-`reset_evidence()` 将 `evidence_count`、`unknown_frames`、`compliant_candidate_hits`、`head_grace_frames`、`last_hit_frame` 归零；不重置 `cooldown_until`。
+`reset_evidence()` 不改变冷却、帧去重记录或轨迹身份。冷却期间继续消费观测、维护目标生命周期和过期状态，但不积累供冷却结束后立即触发的 hit。通知是否已成功投递，沿用现有策略；VLM 拒绝、失败或 webhook 失败不得被误记为已成功通知。
 
-建议参数：
+### 3.4 unknown、LOST、恢复与冷却
 
-- `confirm_hits = 8`（同一 target 的明确违规 hit）
-- `compliant_confirm_hits = 2`（连续 2 帧合格 helmet 才算明确合规；避免单帧误检清零）
-- `head_grace_frames = 1`（只在 `evidence_count < 7` 时给；到 7 次后单帧 helmet 不再挡下一帧 head）
-- `unknown_grace_frames = 6`（按处理帧计数，避免帧率/丢帧导致时间窗口失真）
-- `max_evidence_gap_frames = 25`（活跃 target 超过 25 个处理帧没有违规 hit 则清零；约 2s@12.5fps，按现场 FPS 调）
-- 规则原有 `cooldown_seconds`（no_helmet 当前 60s）继续使用，但按目标隔离
+- 有有效 ID 但只剩预测框，或头部证据缺失：unknown。不再输出该 ID：LOST。这只是可见性区别，二者的证据有效期都由 §3.2 约束。
+- 同一 epoch、同一未被终止的轨迹 ID 短暂恢复：先查证据是否过期；没有过期才可继续。恢复本身不增加 hit，也不刷新 `first_hit_at` / `last_hit_at`。
+- **新 ID 一律从零开始**；不按 IoU、中心距离或“出现在相同位置”继承 evidence 或 cooldown。
+- 确认轨迹终止后，清除违规证据。冷却记录按原键保留至 `cooldown_until`，不能因为证据过期或 LOST 几秒就一起删掉。
+- 已无证据、无有效冷却且目标不活跃的状态才可回收。定期清理，记录状态数量与内存占用，避免长期积累。
+- 同一轨迹在 60 秒冷却期间返回，仍受其冷却约束；冷却结束后从零重新确认。A 的冷却不影响 B。
+- 轨迹 ID 变化或流 epoch 变化后，v1 无法保证识别出“同一物理人返回”，因此不能承诺跨轨迹的人员级 60 秒去重；这不是借用旁人 cooldown 的理由。
+- v1 不做不足 8 次的离场补报警，也不增加专用 short-event / exit-alarm 配置。清零和丢失原因保留在常规诊断日志中。
 
-### 3.4 目标短暂离场 / ID 切换 / 真实离场
+### 3.5 区域门控
 
-`nvtracker` 的目标离开画面、被遮挡、ID 切换时，不能把之前 7 次违规证据直接丢掉，也不能随便继承给另一个新目标。只有 TTL 内同 ID 恢复，或时空匹配到“同一物理目标的短时 ID 切换/离场返回”的新 track 才继承；任意不匹配的新 track 不继承。
+- 只有规则适用区域内的有效观测才参与该目标规则的确认。
+- 明确离开适用区域时，清空该规则待确认累计；再次进入从零开始，不继承区域外的违规 hit，冷却仍按原键保留。
+- 若同一规则有多个独立告警区域，跨区域移动也不拼接累计；区域切换时重新确认，并保留准确的 zone 信息。
+- 不能确认区域归属的预测框不产生违规 hit，按 unknown 的时效处理。
+- presence 型区域入侵继续使用现有 `_PresenceState`，不改成按人报警。
 
-- 目标未再被观测 → 不立即删除状态，进入 `LOST`，保留 `evidence_count`、`cooldown_until`、最后 bbox/时间，最长 `lost_track_ttl_seconds`（建议 5s）。
-- 在 TTL 内重新观测到该目标（同一 `track_id` 恢复，或出现新 `track_id`）：
-  - 同一 ID 直接恢复；新 ID 需空间匹配（与最后 bbox 的 IoU ≥ `reid_iou_threshold`，或中心距离 ≤ `reid_center_ratio × person 高度`），视为同一目标短时离场/ID 切换，**继承 evidence 和 cooldown**；
-  - 重置 candidate/head_grace/unknown，继续累计，不要求从头 8 次；
-  - 继承时把 `last_hit_frame` 设为当前帧，避免下一次 hit 被 `max_evidence_gap_frames` 清掉；离场时长由 `lost_track_ttl_seconds` 约束；
-  - 不做外观 embedding 的 v1 只靠时空匹配，存在串人风险，需记录 re-association 指标。
-- 超过 TTL 没有匹配到新 track：
-  - 删除状态；
-  - 如果 `evidence_count >= short_event_log_threshold`（建议 6），写一条 **short-event 事件日志**，记录 track、最后 bbox、evidence 数，供复查；
-  - 这意味着 7 次后离场不会静默清零：先保留并尝试重关联，失败才写 short-event；
-  - 默认**不发 webhook**；如确实需要“人走了也报警”，可配置 `exit_alarm_enabled=true` + `exit_confirm_hits`，但会削弱 8 次防抖，需单独评估。
-- 如果 tracker 仍输出该目标的预测框，这是 `unknown` 而不是 LOST；超过 `unknown_grace_frames` 按 §3.3 清零。只有 tracker 不再输出该目标时才进入 LOST 缓存，避免把“遮挡但仍在跟踪”当成离场。
-- 断流/管线重建：进程内状态会丢失；重建后 track ID 从新开始，不继承旧状态。
-- 明确合规后再次违规：从零开始重新确认。
+## 4. 接入与数据契约
 
-### 3.5 冷却
+### 4.1 tracker 位置与现有推理的副作用
 
-- 冷却键：`(source_id, track_id, rule_name)`。
-- A 的冷却不能阻止 B 报警。
-- 同一目标冷却结束后如果仍在违规，重新累计并可在满足条件后再次报警。
-- 是否需要额外做摄像头级去重，取决于平台侧事件语义（见 §8）。
-
-## 4. 接入点
-
-### 4.1 引入 nvtracker
-
-在 `server/pipeline/builder.py` 的推理链中，把 `nvtracker` 放在 **person 检测之后、其它 detector/classifier 之前**：
+候选管线为：
 
 ```text
 mux → person → nvtracker → helmet / harness / vest / smoke → demux
 ```
 
-- tracker 跟踪 person 对象；后续 SGIE 仍按 person 框工作。
-- 使用 DeepStream 自带 `nvtracker`，不先自写追踪算法。
-- 参考：<https://docs.nvidia.com/metropolis/deepstream/8.0/text/DS_plugin_gst-nvtracker.html>
-- 需要新增 tracker 配置（`ll-lib-file`、tracker 尺寸、GPU ID 等），并在 A/B 两侧验证 GPU 开销。
+使用 DeepStream 自带 nvtracker，不先自写追踪器。新增配置包含 low-level library/config、尺寸、GPU 与目标容量；配置文件及部署挂载必须位于仓库内。
 
-### 4.2 ObjectMeta 增加 track_id
+**该插入位置尚不能视为“只多一个 ID”。**tracker 位于上游时，nvinfer 的二级分类器可按 ID 缓存结果；一次推理输出可能在后续帧重复携带。即使 v1 只改 no_helmet 的告警状态，现有 vest/harness 等规则仍可能受影响。
 
-当前 `server/metadata.py::ObjectMeta` 没有目标 ID；`server/pipeline/probe.py` 创建 `ObjectMeta` 时也没有传。
+实现前须验证：
 
-建议扩展：
+- 按实际 SDK 和生成的 INI 明确二级分类器重推理、异步挂载及缓存策略，不能只假设 `interval=0` 就解决一切。
+- 不改变模型权重和置信度门限；若无法保证其它规则输入语义不变，就隔离验证管线或调整接入方式，而不是直接上线此候选拓扑。
+- tracker-only 对象的检测 `confidence` 可能为 -0.1；现有 person 置信度过滤不能把它静默跳过后又误认为“不存在”。需保留有效轨迹的可见性信息，输出 unknown，不把 tracker_confidence 当成新的 person/head 检测置信度。
+- tracker 选型、确认轨迹条件、ID switch、容量及 GPU 开销必须用真实多目标场景测量。
 
-```python
-@dataclass(frozen=True)
-class ObjectMeta:
-    class_name: str
-    confidence: float
-    bbox: tuple[int, int, int, int]
-    attributes: tuple[AttributeMeta, ...] = ()
-    track_id: int | None = None          # 新增
-    rule_states: tuple[RuleObservation, ...] = ()  # 新增：每规则 violation/compliant/unknown
-```
+### 4.2 ObjectMeta 与逐规则观测
 
-`track_id` 来自 `nvtracker` 写入的 `NvDsObjectMeta.object_id`。tracker 未启用或没有 ID 时为 `None`，退回当前摄像头级逻辑。
+`ObjectMeta.attributes` 仍只携带违规属性。内部补充 `track_id` 及 no_helmet 的逐规则观测，观测至少能回溯：
 
-### 4.3 probe 输出三态
+- 内部 `rule_name`、`violation | helmet | unknown`、zone。
+- source frame number / PTS、对应检测是否在本帧真实执行、证据来自哪个检测帧。
+- 冲突抑制、部件归属不明、仅预测、未推理等原因。
 
-当前 probe 只把违规属性塞进 `ObjectMeta.attributes`；合规对象被隐藏，unknown 也不上报。按人确认需要 probe 对**每个 tracked person、每条活跃规则**输出一个观测状态：
+这些是内部决策证据，不等于全部扩充 webhook。不能通过“属性列表为空”猜测 helmet；也不能把挂载的缓存标签或重复帧计成多个 hit。每个目标每规则每个新鲜检测帧至多一次有效观测。
 
-- `violation`：同一 target 有有效 head（head conf≥attribute_threshold），且无合格 helmet 覆盖；
-- `compliant`：同一 target 的 head 被合格 helmet 覆盖（helmet conf≥0.5 且覆盖 head 面积≥50%），或分类器明确输出合规类；manager 会要求连续 `compliant_confirm_hits` 帧才视为“明确合规”，单帧只算候选；
-- `unknown`：没有足够证据（head 漏检、遮挡、只有预测框、分类器无输出）。
+### 4.3 ID 有效性与模式切换
 
-有效 head / 合格 helmet 必须关联到**同一个 target 的同一个头部**；不能用一个人身上的 helmet 去覆盖另一个人的 head。
+- `object_id` 未跟踪时可为 `UNTRACKED_OBJECT_ID = 18446744073709551615`，不只是 None；0 则可以是有效 ID。
+- 启用按目标模式时，无效/缺失 ID 的对象不进入 no_helmet 累计，记录健康指标；不能把所有哨兵 ID 当成同一人。
+- 不能对单个缺 ID 对象临时启用旧摄像头级累计，否则会重新引入跨人拼数，并与按人路径重复报警。
+- `tracking.enabled=false` 时不插入 tracker，整条管线保持旧路径；启用时，no_helmet 只走按目标路径，其它规则保留旧路径。
+- tracker 初始化失败、持续不可用时明确报错/暴露健康状态，由显式关闭开关并重启来回退；v1 不静默切换。
+- 配置回退、流重置或管线重建时更新 epoch 并清空旧会话状态，不把旧 ID 搬到新管线。
 
-这不是只加 `track_id` 就能完成，必须同时改 probe 的观测输出和 AlertManager 的输入契约。
+### 4.4 payload、证据图与 VLM
 
-### 4.4 AlertManager 状态机
+- payload 实际在 `server/alert/manager.py::_send_payload` 组装，`webhook.py` 主要负责发送；不要只改后者。
+- 告警 `objects` 只包含本次达到阈值的触发目标，不夹带同帧未确认的人。加入可选 track_id，并携带流 epoch；平台用 camera_id + epoch + track_id 解释轨迹，不把它当跨重启的人员身份。
+- tracker ID 是 uint64；内部保留整数，JSON 对外用十进制字符串，避免 JavaScript 安全整数范围造成 ID 丢精度。兼容性须覆盖严格 schema 消费方。
+- 记录判定帧、证据缓存帧的 frame number / PTS、实际差值、累计次数与确认起止时间。缓存图不保证固定 N−1，也不会作为图片反向参与 hit 计数。
+- 不能把判定帧 N 的 bbox / track_id 直接画到 N−k 图片上并宣称已定位同一人。标框或按人裁剪必须使用该图片同帧的目标映射；没有映射时不伪造匹配。
+- no_helmet 的 VLM 若启用，必须复核同一触发目标；取不到可信同帧目标时，标记复核不可用并沿用既有 fail_open/fail_closed 策略，不裁另一个人充当该目标。
+- 当前吸烟连拍按固定 bbox 采样、不跟随 ID，v1 不扩展 smoking。将来推广前须先保证每帧裁剪与同一目标关联。
+- “证据图严格等于判定帧”仍非 v1 目标，但实际帧差、身份关联失败和复核不可用必须可见。
 
-- 新增 `_TrackRuleState`（或同类）维护 `(track_id, rule_name)` 状态。
-- 保留 `_RuleState` 作为 tracker 关闭时的回退路径。
-- `AlertManager.handle` 从“只处理 alert_objects”改为“消费每个 tracked person 的逐规则观测”。
+## 5. 预计实现改动范围
 
-### 4.5 告警 payload / 证据
+本次只修改本文档；下表是后续实现清单，不代表代码已完成。
 
-- `objects` 中增加 `track_id`，便于平台/排障按人追溯。
-- 证据图仍是 N-1 快照；如果按人报警，建议在证据图上标出触发目标的 track_id/bbox。
-- 若要“证据帧=判定帧”，需要改现有 frame cache/取证链路；这是独立改动，不包含在本方案的最小实现里。
-
-## 5. 需要修改的文件/测试（预估）
-
-| 文件 | 改动 |
+| 文件/契约 | 后续改动 |
 |---|---|
-| `server/metadata.py` | `ObjectMeta` 增加 `track_id`、逐规则观测 |
-| `server/pipeline/builder.py` | 推理链插入 `nvtracker`；tracker 配置 |
-| `server/pipeline/probe.py` | 读取 `object_id`；输出 violation/compliant/unknown |
-| `server/alert/manager.py` | 新增按 track 状态机；保留旧 `_RuleState` 回退 |
-| `server/alert/rules.py` | 新增 confirm_hits / compliant_confirm_hits / head_grace_frames / unknown_grace_frames / max_evidence_gap_frames / lost_track_ttl_seconds 等配置校验 |
-| `deploy/config.a.yaml`、`config.b.yaml` | tracker 开关、确认参数（默认关闭） |
-| `server/alert/webhook.py` | payload 增加 `track_id`（可选/向后兼容） |
-| `tests/test_probe_match.py` | 已有 head/helmet 关联测试扩展 |
-| `tests/test_zones.py` | `_RuleState` 测试旁新增按 track 状态机测试 |
-| `API-v1.md` / `package/README.md` | 如平台消费 `track_id`，同步契约 |
-| tracker 配置文件 | 新增并纳入仓库，随镜像/部署持久化 |
+| `server/metadata.py` | 可选 track_id、内部逐规则观测及新鲜度/区域证据 |
+| `server/pipeline/builder.py` | tracker 可控接入；验证 SGIE 缓存/推理节奏及其它规则不回归 |
+| `server/pipeline/probe.py` | ID 校验、同帧 helmet 优先、一对一头部归属、三态观测及区域门控 |
+| `server/alert/manager.py` | no_helmet 按轨迹确认、过期清理、冷却独立保留、payload 和 VLM 关联 |
+| `server/config.py` | tracking 开关、时间边界与 tracker 配置校验 |
+| `server/alert/rules.py` | 复用原 min_detection_count / cooldown_seconds，避免另建确认次数来源 |
+| `server/api/config_store.py` | 核对现有按摄像头参数、生成规则映射及有效配置展示；v1 不新增确认次数 API |
+| `server/pipeline/frame_cache.py` | 缓存帧元信息及同帧目标映射，避免错误画框/裁剪 |
+| `deploy/config.a.yaml`、`deploy/config.b.yaml`、tracker 配置 | 默认关闭；配置随仓库及部署持久化，验证后才能改生产 |
+| `tests/test_probe_match.py`、`tests/test_zones.py` | 观测、目标隔离、区域、时效、冷却与旧状态机回归 |
+| `tests/test_api_package.py`、`tests/test_api_multi.py`、`tests/test_vlm_review.py`、`tests/test_webhook.py` | 参数生效、ID 序列化、目标/证据/VLM 关联及兼容性 |
+| API / package 文档 | 对应新增 payload 字段、轨迹作用域与兼容性约定 |
 
-## 6. 已确认：8 个确认 hit + 防抖
+## 6. 配置与行为示例
 
-**决策：采用方案 A（同一目标累计 8 个确认 hit），不采用 B（墙钟连续 1.5 秒）。**
-
-不采用 B 的原因：现场视频会丢帧/降帧，按墙钟“连续 1.5 秒”可能因为没收到帧而永远凑不齐连续违规；按“同一目标的确认 hit 数”更稳，丢帧只会延后确认，不会把真实违规判掉。
-
-语义：
-
-| 同一 target 的本次结果 | 尚未触发的违规累计 |
-|---|---|
-| **明确违规**：有效 head，且无合格 helmet 覆盖 | 增加 1 |
-| **合规候选**：单帧合格 helmet 覆盖该 head | 不清零；未到 7 次时给 1 帧 head 宽限；已到 7 次时下一帧 head 直接计第 8 次 |
-| **明确合规**：连续 `compliant_confirm_hits` 帧合格 helmet | **清零**，重新确认 |
-| **不确定**：遮挡、漏检、只有追踪预测框 | 不增加；连续 unknown 帧超限后清零 |
-
-### 6.1 有效 head / 合格 helmet 口径
-
-- **有效 head**：`head conf >= attribute_threshold`（当前 0.5），head 框中心在该 target 的 person 框内；必须属于同一 track。
-- **合格 helmet**：`helmet conf >= 0.5` 且覆盖该 head 框面积 `>= 50%`（沿用 `_COMPLIANT_OVERRIDE_CONF` / `_COMPLIANT_COVER`）。
-- **明确违规**：有效 head 且没有合格 helmet 覆盖该 head。
-- **明确合规**：该 head 连续 `compliant_confirm_hits` 帧被合格 helmet 覆盖；单帧只是合规候选，不清零。
-- **不确定**：head 漏检、遮挡、只有预测框、分类器无输出，或 head/helmet 关联不足。
-- 注意：有效 head 存在，但 helmet 低于阈值/覆盖不足 → 不是“明确合规”，仍按违规；低分 helmet 不能当反证。
-- 单帧合格 helmet 也不能当“明确合规”；只有连续确认才清零，避免单帧误检冲掉 7 次证据。
-
-### 6.2 行为示例
-
-- `head → helmet → head → helmet...`：从 0 开始，单帧 helmet 只是候选；在 evidence<7 时给 1 帧 head 宽限，head 不累计 → **不报警**。
-- `head × 7 → helmet（单帧）→ head`：`evidence: 7 → 7（helmet 候选）→ 8（head）→ 报警`。helmet 是候选，不清零；已到 7 次，单帧候选不再给宽限。单帧 helmet 误检不会把前 7 次冲掉。
-- `head × 7 → helmet × 2 → head`：`evidence: 7 → 7（候选）→ 0（连续 2 帧确认）→ 1`；下一帧 head 只有 1 次 → 不报警。
-- `head × 7 → helmet（单帧）→ head → helmet...`：第 8 个 head 已经触发；后续 helmet 不能撤销已发生的报警。只有“连续 2 帧 helmet”能在触发前清零。
-- 同一 target 累计 8 个明确违规 hit（且不处于 helmet 候选宽限）：报警。
-- 7 hit + unknown（≤6 帧）+ 1 hit：第 8 次报警；unknown 不增加证据。
-- 7 hit + unknown（>6 帧）：清零，之后重新凑 8 次。
-- `head × 7 → 走出画面`：进入 LOST，保留 5s；5s 内同 ID 恢复或同位置/高 IoU 的新 track 可继承 evidence，继续凑第 8 次；超过 5s 未回来则写 short-event 日志，默认不推 webhook。
-- 视频丢帧：丢帧不产生 hit；活跃目标只在超过 `max_evidence_gap_frames` 个处理帧没有 violation 时清零；LOST 期间由 `lost_track_ttl_seconds` 管理；不要求墙钟连续。
-
-### 6.3 建议初始参数
+建议用于离线回放的初值：
 
 ```yaml
 tracking:
   enabled: false
   shadow: true
-  confirm_hits: 8
-  compliant_confirm_hits: 2
-  head_grace_frames: 1
-  unknown_grace_frames: 6
-  max_evidence_gap_frames: 25
-  lost_track_ttl_seconds: 5.0
-  reid_iou_threshold: 0.3
-  reid_center_ratio: 0.5
-  short_event_log_threshold: 6
-  exit_alarm_enabled: false
-  exit_confirm_hits: 7
+  max_evidence_gap_seconds: 1.0
+  max_evidence_age_seconds: 5.0
+
+rules:
+  no_helmet:
+    min_detection_count: 8
+    cooldown_seconds: 60
+    attribute_threshold: 0.5
 ```
 
-- `confirm_hits=8` 与当前阈值一致，但计数单位从“摄像头帧”改为“同一 target 的明确违规 hit”。
-- `compliant_confirm_hits=2` 避免单帧 helmet 误检清掉 7 次证据；连续头盔才确认合规。
-- `head_grace_frames=1` 只在 evidence<7 时给；让 `head→helmet→head→helmet` 从 0 开始不累计，同时 `head×7→helmet→head` 不给宽限，下一帧 head 直接是第 8 次。
-- `unknown_grace_frames=6` 用帧数而不是秒，避免 FPS 波动/丢帧导致容忍时间不可控。
-- `max_evidence_gap_frames=25` 限制活跃 target 的稀疏命中累计（按处理帧计数，约 2s@12.5fps，按现场 FPS 调）；LOST 目标没有帧可计数，才改用 `lost_track_ttl_seconds=5.0` 作为缓存上限。
-- 不再使用 `max_evidence_age_seconds=5.0`：7 次后离场进入 LOST 缓存，不会被硬年龄直接清掉；只有重关联失败/超过 TTL 才结束并写 short-event。
-- `short_event_log_threshold=6`：离场时至少 6 次证据才留 short-event，避免每个短轨迹都写日志。
-- `exit_alarm_enabled=false`：默认离场只写日志；开启后 `evidence_count >= exit_confirm_hits`（建议 7）才补发一条 webhook，这会改变“必须 8 次”的防抖语义，需单独评估。
-- 规则原有 `cooldown_seconds` 按 `(track_id, rule)` 使用；A 冷却不吞 B。
+- enabled=false 优先于 shadow；真正执行按轨迹旁路时需 enabled=true。
+- 时限必须是有限正数，max_age 不小于 max_gap；其它计数、阈值继续走原有规则校验。
+- 不再增加 compliant_confirm_hits、head_grace_frames、跨 ID bbox 重关联或离场补报参数。
+- 时间初值须与现场最低有效检测 FPS、确认延迟一起标定；不得直接当作生产承诺。
+
+令 H=有效违规、C=有效 helmet、U=unknown；下面均假设同一轨迹、无冷却，且证据未过期：
+
+| 输入 | 预期 |
+|---|---|
+| A 的 H×4 + B 的 H×4 | 两人各为 4，不报警 |
+| H×8 | 第 8 次确认触发，随后进入该目标规则的冷却 |
+| H C H C… | 每次 C 清零，不报警 |
+| H×7 C H | 7 → 0 → 1，不报警 |
+| H C U H C U… | C 已清零，U 不能恢复旧累计，不报警 |
+| H×7 U H | 只有同时满足 gap / age 边界才会成为第 8 次，否则从 1 开始 |
+| H×7 后长时间无帧，再来 H | 先清过期证据，本次为 1，不报警 |
+| A 的 H×7 后 B 以新 ID 出现在同位置 | B 从 0 开始，本次最多为 1，不继承 |
+| 同一 ID 在冷却期间离场后返回 | 冷却记录仍在，不提前重报 |
+| 同帧有效 head + 合格 helmet | 只提交 C，不输出 no_helmet，不触发 |
 
 ## 7. 验证计划
 
-### 7.1 单元测试
+### 7.1 文档内语义自检
 
-必须覆盖：
+以下断言可与 §3.3 的 Python 参考一并执行；只验证文档的计数语义，不代表 DeepStream 集成已通过。
 
-1. A 命中 4 次 + B 命中 4 次 → **不报警**。
-2. 同一 track 累计 8 次明确违规 → **只报一次**。
-3. `head → helmet → head → helmet...`（从 0 开始）→ 不报警（单帧 helmet 候选 + evidence<7 时的 head 宽限）。
-4. `head×7 → helmet（单帧）→ head` → `7 → 7 → 8`，第 8 次 hit 报警；单帧 helmet 不清零。
-5. `head×7 → helmet×2 → head` → `7 → 0 → 1`，明确合规清零，之后只有 1 次，不报警。
-6. unknown 在 6 帧内不增加、不清零；超过 6 帧清零。
-7. 活跃 track 超过 `max_evidence_gap_frames` 个处理帧没有违规 → 清零。
-8. track 丢失后在 `lost_track_ttl_seconds` 内同 ID 恢复，或空间匹配的新 track → 继承 evidence 并继续；不匹配的新 track 不继承。
-9. track 丢失超过 TTL 且 evidence≥6 → 产生 short-event 日志，默认不推 webhook。
-10. A 在冷却中，B 满足条件 → B 正常报警。
-11. tracker 没有 `track_id` → 回退到当前 `_RuleState` 行为。
-12. 多目标同帧：各自状态独立。
-13. evidence=7 时进入合规候选 → 不给 head 宽限；连续两帧 helmet 才清零。
+```python
+def simulate(sequence):
+    state = new_state()
+    alerts = []
+    for frame_number, observation in enumerate(sequence, 1):
+        if advance(state, observation, frame_number / 10, frame_number):
+            alerts.append(frame_number)
+    return state, alerts
 
-### 7.2 回放/旁路
 
-- 用带多目标交叉、遮挡、进出画面的录像回放。
-- 对比“当前摄像头级”与“按 track”两种报警数量、漏报、误报。
-- 记录 tracker ID switch/碎片化率，作为是否可上线的门槛。
+assert simulate(["violation"] * 8)[1] == [8]
+assert simulate(["violation", "helmet"] * 20)[1] == []
+assert simulate(["violation"] * 7 + ["helmet", "violation"])[0]["evidence_count"] == 1
+assert simulate(["violation", "helmet", "unknown"] * 20)[1] == []
 
-### 7.3 灰度
+state, _ = simulate(["violation"] * 7)
+assert not advance(state, "violation", 10.0, 8)
+assert state["evidence_count"] == 1
 
-1. `tracking.enabled=false`：完全不改变生产行为。
-2. `tracking.shadow=true`：按 track 计算但**不发 webhook**，只写日志/对比数据。
-3. 单摄像头灰度：确认延迟、GPU 开销、ID switch。
-4. 再扩到 A/B 部分摄像头；达到失败阈值即回退开关。
-
-## 8. 其他待决问题
-
-1. **参数调优**：`confirm_hits=8`、`compliant_confirm_hits=2`、`head_grace_frames=1`、`unknown_grace_frames=6`、`max_evidence_gap_frames=25`、`lost_track_ttl_seconds=5.0` 需要用真实录像调。
-2. **离场策略**：默认 short-event 只记日志；是否对 evidence≥7 且离场的目标推 webhook（`exit_alarm_enabled`）需要业务确认。
-3. **短时 re-association**：只靠 bbox/时间可能串人；是否引入外观 embedding，作为 v2。
-4. **Webhook 语义**：一个目标一条告警，还是同一摄像头聚合多目标？平台是否接受 `track_id` 和更频繁的事件？
-5. **冷却粒度**：同一目标 60 秒冷却后仍违规，是否再次报警？摄像头级是否还需要额外去重？
-6. **规则范围**：先只做 no_helmet，还是一次覆盖 no_vest/no_harness/smoking？smoking 的 “compliant” 语义需要单独定义（没有烟头是否算明确合规）。
-7. **Tracker 选型/配置**：NvDCF、IOU 或其它；分辨率、GPU 开销、遮挡表现。
-8. **证据帧**：是否继续保持 N-1 快照，还是改为判定帧；按人报警时证据图如何标注 track。
-9. **平台兼容**：`objects` 增加 `track_id` 是否影响现有消费方；是否需要 API 版本升级。
-
-## 9. 回退
-
-- 配置级开关：
-
-```yaml
-tracking:
-  enabled: false
+state = new_state()
+assert not advance(state, "violation", 0.0, 1)
+assert not advance(state, "violation", 0.1, 1)
+assert state["evidence_count"] == 1
 ```
 
-- tracker 不启用或 `track_id` 缺失时使用原 `_RuleState`。
-- 代码合入后保留旧状态机与旧配置路径；回退不需要数据迁移。
-- 生产回退：关闭开关并重启对应 A/B；不涉及模型/引擎重建。
+后续单测还必须覆盖：
 
-## 10. 非目标
+1. helmet-only、head-only、同帧双框、低分/覆盖不足 helmet、手持头盔、多人交叉与头部一对一归属。
+2. 插入 unknown 不能把本应不报警的 H/C 序列变成报警；只有预测框、缓存标签、未执行推理都不得增加 hit。
+3. 同一帧重复/倒退、流 epoch 重置、哨兵 ID、None、有效 ID=0、uint64 字符串往返无损。
+4. gap / age 的恰好边界与超限；完全无帧、反复 LOST/恢复、unknown 混入，都不能刷新真实 hit 时间。
+5. 预测框 unknown 与无输出 LOST 采用相同证据失效边界；轨迹终止不能复活累计。
+6. 冷却期间继续维护观测，证据回收不删除有效冷却；A 冷却不压制 B，冷却结束后从零确认。
+7. 新 ID 不继承任何旧轨迹累计；对同 ID 错误续接的风险用标注回放评估，不能只靠单测宣称解决。
+8. 区域退出/重入/切换不拼数，presence 行为不变；按摄像头 min_detection_count 和生成规则确实生效。
+9. 启用/关闭/旁路模式不混跑两套 no_helmet 报警；不影响其它规则的标签新鲜度与阈值。
+10. payload 只包含触发目标，缓存帧 bbox/ID 关联正确，VLM 不裁别人，复核不可用与发送失败可追溯。
 
-- 本方案不改变模型权重、阈值、预处理。
-- 不解决 `nvtracker` 自身的 ID switch 准确率问题，只建立状态隔离和观测。
-- 不改变现有证据图 1 帧滞后的实现（可作为后续独立项）。
-- 本文档只记录方案；未改代码、未改配置、未实测。
+### 7.2 回放与上线门槛
+
+- 固定标注录像和配置基线，覆盖远小目标、深色头盔、交替检测、helmet-only、遮挡、交叉、离场返回、低 FPS 和卡顿。
+- 以“同一目标的违规事件”标注评估误报、漏报和确认延迟；不能把报警数量下降当作准确率提高。
+- 标注身份后测 ID switch / 碎片化和错误归属；线上 raw ID 变化次数不能直接当作真实 ID switch 率。
+- 记录各路有效检测 FPS、延迟分位数、GPU/显存、状态数量、VLM/发送并发及失败率。
+- 上线前固定允许的误报/漏报、延迟、最低 FPS 和资源预算，并据此填写明确的停止/回退阈值；未给出或未达到门槛不得扩大灰度。
+
+### 7.3 旁路、灰度与回退
+
+1. 首先用录像或独立旁路管线启用 tracking + shadow，只产出按轨迹日志，不发送新 webhook。
+2. 不将“在原生产链插入 tracker，但不发新 webhook”称为无侵入旁路；SGIE 缓存、bbox 和资源竞争都可能改变旧规则行为。
+3. 验证其它规则和取证/VLM 未回归后，才对单摄像头开启新 no_helmet 通知，再逐步扩大 A/B 范围。
+4. 达到约定失败阈值立即停止扩大变更；在已有授权范围内关闭 enabled 并重启对应管线，恢复不插 tracker 的旧路径。
+5. 回退不涉及模型/引擎重建或数据迁移，但会重置轨迹和进程内告警状态，不能承诺跨重启继续人员冷却。
+
+## 8. 本次修订与取舍
+
+本节取代旧稿相应规则，保留更正原因，避免后续又把旧逻辑作为既定约束实现：
+
+- 取消“已累计 7 次就忽略单帧 helmet 反证”的临界保护，以及“合规候选后跳过一帧 head”的宽限。旧逻辑既不统一，也会被 unknown 清除宽限后绕过。
+- 同帧冲突先归为 helmet，单帧有效 helmet 立即清零；不再保留连续两帧 compliant 的独立确认机制。
+- helmet-only 不再被定义为必然 unknown；须先实现可信的头部归属。
+- hit 数量确认与真实时间过期并存；取消“处理帧数能保证实际时间稳定”的错误解释，恢复也不得伪造最新 hit。
+- 删除 bbox/中心距离跨新 ID 继承、short-event 专用阈值与 exit-alarm 分支，避免 v1 在身份不可靠时拼证据或降低确认门槛。
+- 证据有效期与冷却生命周期分开；缓存图由固定 N−1 的假设改为实际帧差观测。
+- 原稿的所有规则推广、头部关联阈值、tracker 配置和性能结论均未实测，不能因文档写了“已定”就视为通过验证。
+
+## 9. 待验证与后续范围
+
+- helmet-only 头部关联的可执行方法、阈值和数据集；单帧 helmet 误检导致的漏报取舍。
+- 实际 SDK/绑定下的新鲜推理标记、SGIE 缓存策略、tracker 配置及其它规则兼容性。
+- gap / age 初值与最低有效 FPS、误报/漏报及确认延迟的联合标定。
+- 平台对逐目标通知、uint64 字符串 ID、epoch 与可选证据字段的兼容性。
+- 后续若扩展 no_vest/no_harness，需先解决当前读取链路无法可靠取得合规分类输出的问题；不能把无标签当合规。
+- 后续若扩展 smoking、跨 ID/跨镜头身份关联、离场补报或证据帧严格同步，分别评估和授权，不塞入 v1。
+
+## 10. 非目标与剩余风险
+
+- 本次不修改运行代码、部署配置、模型权重、门限或预处理，也不执行生产变更。
+- v1 不解决 tracker 内部 ID switch、同 ID 串人或模型持续误判；按 ID 隔离不等于真实身份绝对正确。
+- 不承诺跨轨迹、跨管线重启的人级去重，也不因少了一次 hit 就补发不足阈值的报警。
+- 不把截图再推理的结果当成原判定帧结果，不把“已有追踪框”当成持续违规证据。
+- 文档内自检不替代标注回放、DeepStream 实测和现场标定。
 
 ## 11. 参考
 
-- NVIDIA DeepStream `nvtracker`：
-  <https://docs.nvidia.com/metropolis/deepstream/8.0/text/DS_plugin_gst-nvtracker.html>
-- 当前状态机：`server/alert/manager.py::_RuleState`
-- 当前 probe：`server/pipeline/probe.py`
-- 当前 ObjectMeta：`server/metadata.py`
+- NVIDIA nvtracker：<https://docs.nvidia.com/metropolis/deepstream/8.0/text/DS_plugin_gst-nvtracker.html>
+- NVIDIA nvinfer（tracker 上游时的二级分类缓存）：<https://docs.nvidia.com/metropolis/deepstream/8.0/text/DS_plugin_gst-nvinfer.html>
+- NVIDIA ObjectMeta（未跟踪 ID、检测/追踪置信度）：<https://docs.nvidia.com/metropolis/deepstream/8.0/sdk-api/struct__NvDsObjectMeta.html>
+- 当前规则/状态机：`server/alert/rules.py`、`server/alert/manager.py`
+- 当前观测/元数据/取证：`server/pipeline/probe.py`、`server/metadata.py`、`server/pipeline/frame_cache.py`
+- 当前 VLM：`server/alert/vlm_review.py`
+- 现场绑定与 class0-only 记录：`notes/deepstream-metadata-exploration.md`
