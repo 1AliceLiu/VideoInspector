@@ -1,9 +1,9 @@
 # 告警按目标追踪确认（Per-Track Alert）
 
 - 状态：**方案已修订；仅更新本文档，未改运行代码、未改部署配置、未实测**
-- 日期：2026-12-04
+- 日期：2026-12-05
 - v1 范围：仅 `no_helmet`；其它违规规则及 presence 型区域入侵保持现有状态机。
-- 核心语义：**同一目标的有效违规命中达到规则阈值；有效 helmet 立即打断，unknown 不加分且有硬有效期。**
+- 核心语义：**同一目标的有效违规命中达到规则阈值；有效 helmet 通常立即打断，但只剩最后一次确认时，单帧 helmet 按抖动候选处理；unknown 不加分且有硬有效期。**
 - 本文中的时间初值是回放起点，不是已验证的生产参数；目标关联、推理新鲜度及性能须通过 §7 验证。
 
 ## 1. 背景与目标
@@ -15,7 +15,7 @@
 v1 改为同一轨迹内的时序确认，并约束：
 
 - 不同目标不能拼计数、共享冷却；同一帧多人分别处理，每人每规则至多计一次。
-- 同一人的有效 head / helmet 交替不报警，不能为了凑第 8 次忽略合规反证。
+- 同一人的有效 head / helmet 交替不报警；但只剩最后一次确认时，单帧 helmet 视为抖动候选，不能直接清掉已累计的 `min_hits - 1` 次证据。
 - 只追踪到人、只有预测框、缓存标签、没有收到新帧，都不构成新的违规证据。
 - 已有命中必须足够新；unknown、LOST、恢复均不能延长旧证据寿命。
 - tracker ID 是轨迹标识，不是人员身份的绝对证明；v1 不做跨新 ID 的证据或冷却继承。
@@ -27,19 +27,19 @@ v1 改为同一轨迹内的时序确认，并约束：
 
 ### 2.1 对外只输出 violation，内部保留 helmet / unknown 的区别
 
-“只输出违规属性”可以保留；**删除原来的 compliant 候选、连续两帧合规确认和临界保护机制**。但不能把“没有违规属性”直接等同于“确认戴帽”：它也可能是漏检或遮挡。
+“只输出违规属性”可以保留；**不采用全局 compliant 候选/连续确认，但保留一个受限的临界抖动保护**：当 `evidence_count == min_hits - 1` 时，单帧 helmet 只记为候选；只有第二个 helmet 观测才清零，中间 unknown 不清挂起；若下一帧是 violation，则直接作为第 `min_hits` 次触发。不能把“没有违规属性”直接等同于“确认戴帽”：它也可能是漏检或遮挡。
 
 probe 在完整汇总同帧检测后，对每个有效 tracked person 的 no_helmet 规则只提交一次内部观测：
 
 | 内部观测 | 证据条件 | `ObjectMeta.attributes` 中的 no_helmet | 计数处理 |
 |---|---|---|---|
 | `violation` | 新鲜、有效且归属明确的 head；同一头部没有合格 helmet | 有 | 增加 1 |
-| `helmet` | 新鲜、有效且明确属于该目标头部的 helmet，包括满足条件的 head/helmet 冲突 | 无 | **立即清零尚未触发的违规累计** |
-| `unknown` | 无足够新鲜证据、归属不清、遮挡、仅预测框或检测未执行 | 无 | 不增加，也不刷新证据时效 |
+| `helmet` | 新鲜、有效且明确属于该目标头部的 helmet，包括满足条件的 head/helmet 冲突 | 无 | 通常**立即清零**；若 `evidence_count == min_hits - 1`，单帧只记为抖动候选，第二个 helmet 才清零（unknown 不清挂起）；下一帧 violation 直接触发 |
+| `unknown` | 无足够新鲜证据、归属不清、遮挡、仅预测框或检测未执行 | 无 | 不增加，也不刷新证据时效；unknown 本身不清除临界挂起（挂起由第二个 C、gap/age 过期、区域退出、轨迹终止或冷却清理） |
 
 `helmet` 是内部穿戴观测，不是新增违规属性或告警类型；无需在 webhook 中输出“合规对象”。这一区分只服务于正确的时序确认与排障。
 
-**同帧 head + 合格 helmet：按 helmet 处理，不输出 no_helmet，并清零该目标的待确认累计。**不能先把 head 送入 manager 触发，再处理同帧 helmet。
+**同帧 head + 合格 helmet：按 helmet 处理，不输出 no_helmet；非临界时清零待确认累计，临界时只记抖动候选。**不能先把 head 送入 manager 触发，再处理同帧 helmet。
 
 ### 2.2 有效检测与归属
 
@@ -51,7 +51,7 @@ probe 在完整汇总同帧检测后，对每个有效 tracked person 的 no_hel
 - helmet 不达门限或未覆盖对应 head，不能压制一个归属明确的有效 head；若连归属也不确定，则是 unknown，而非明确违规。
 - helmet-only 的头部位置关联方法及空间阈值，须结合现有 person/head/helmet 框制定并用标注回放验证；未验证前不得宣称上述输入契约已实现。
 
-单帧有效 helmet 立即打断是本次采用的取舍：优先不把矛盾观测解释成持续违规。代价是误检 helmet 也可能打断真实违规，须通过回放量化，而不是用“已到 7 次”来推断 helmet 更可能错误。
+一般单帧有效 helmet 立即打断，避免把矛盾观测解释成持续违规；但当只剩最后一次确认时，单帧 helmet 更像抖动/误检，改为“第二个 helmet 才清零（中间 unknown 不打断）”。代价是临界单帧误检不会再清掉前 7 次证据，须通过回放量化，而不能只凭“已到 7 次”推断 helmet 一定错误。
 
 ## 3. 按目标状态与有效期
 
@@ -85,7 +85,7 @@ probe 在完整汇总同帧检测后，对每个有效 tracked person 的 no_hel
 2. `now - first_hit_at > max_evidence_age_seconds`：整段累计过旧，清零。
 3. 下一观测到达时，**先检查过期，再处理本帧**；没有帧时由现有健康检查/清理节拍驱动同一过期检查。
 4. unknown、预测框、LOST 恢复、元数据重复挂载均不得改写真实 hit 的时间。
-5. helmet、区域退出、已确认轨迹终止会立即结束待确认累计；均不取消仍有效的通知冷却。
+5. helmet（非临界单帧立即结束；临界需第二个 C 才结束，unknown 不清挂起）、区域退出、已确认轨迹终止会结束待确认累计；均不取消仍有效的通知冷却。
 
 两个时间初值暂取 1.0 秒和 5.0 秒，仅用于回放。固定帧数不能固定实际容忍时间；完全无帧时更不会推进帧计数。低 FPS 下能否在有效期内取得足够 hit，必须列入验收，不能宣称降帧永远只会延迟报警而不会影响确认。
 
@@ -96,11 +96,13 @@ probe 在完整汇总同帧检测后，对每个有效 tracked person 的 no_hel
 ```python
 def new_state():
     return dict(evidence_count=0, first_hit_at=None, last_hit_at=None,
-                last_frame_number=-1, cooldown_until=0.0)
+                last_frame_number=-1, cooldown_until=0.0,
+                critical_helmet_pending=False)
 
 
 def reset_evidence(state):
-    state.update(evidence_count=0, first_hit_at=None, last_hit_at=None)
+    state.update(evidence_count=0, first_hit_at=None, last_hit_at=None,
+                 critical_helmet_pending=False)
 
 
 def expire_evidence(state, now, max_gap_seconds=1.0, max_age_seconds=5.0):
@@ -118,12 +120,21 @@ def advance(state, observation, now, frame_number, min_hits=8,
         return False
     state["last_frame_number"] = frame_number
     if observation == "helmet":
-        reset_evidence(state)
+        if min_hits > 1 and state["evidence_count"] == min_hits - 1:
+            # 只剩最后一次确认：单帧 helmet 只作抖动候选；
+            # 第二个 helmet 才清零，中间 unknown 不清除挂起
+            if state["critical_helmet_pending"]:
+                reset_evidence(state)
+            else:
+                state["critical_helmet_pending"] = True
+        else:
+            reset_evidence(state)
         return False
     if now < state["cooldown_until"]:
         reset_evidence(state)
         return False
     if observation != "violation":
+        # unknown 本身不增加、也不清除临界挂起；挂起由第二个 C、gap/age 过期、区域退出、轨迹终止或冷却清理
         return False
     if not state["evidence_count"]:
         state["first_hit_at"] = now
@@ -247,17 +258,21 @@ rules:
 
 - enabled=false 优先于 shadow；真正执行按轨迹旁路时需 enabled=true。
 - 时限必须是有限正数，max_age 不小于 max_gap；其它计数、阈值继续走原有规则校验。
-- 不再增加 compliant_confirm_hits、head_grace_frames、跨 ID bbox 重关联或离场补报参数。
+- 临界保护固定为“第二个 helmet 观测才清零（unknown 不打断挂起）”，不新增 compliant_confirm_hits / head_grace_frames 配置；也不增加跨 ID bbox 重关联或离场补报参数。
 - 时间初值须与现场最低有效检测 FPS、确认延迟一起标定；不得直接当作生产承诺。
 
-令 H=有效违规、C=有效 helmet、U=unknown；下面均假设同一轨迹、无冷却，且证据未过期：
+令 H=有效违规、C=有效 helmet、U=unknown；下面均假设同一轨迹、无冷却，且证据未过期。C 在 `evidence_count == min_hits - 1` 时不能单独清零，只有第二个 C（U 不打断挂起）才清零，期间出现 H 直接触发第 `min_hits` 次：
 
 | 输入 | 预期 |
 |---|---|
 | A 的 H×4 + B 的 H×4 | 两人各为 4，不报警 |
 | H×8 | 第 8 次确认触发，随后进入该目标规则的冷却 |
 | H C H C… | 每次 C 清零，不报警 |
-| H×7 C H | 7 → 0 → 1，不报警 |
+| H×6 C H | 6 → 0（未到临界，C 仍清零）→ 1，不报警 |
+| H×7 C H | 7 → 7（单帧 C 记为抖动候选）→ 8，第 8 个违规 hit（序列第 9 帧）触发报警 |
+| H×7 C C H | 7 → 7 → 0（第二个 C 清零）→ 1，不报警 |
+| H×7 C U H | 7 → 7（C 挂起）→ 7（U 保留挂起、不加分）→ 8，仍报警 |
+| H×7 C U C H | 7 → 7（挂起）→ 7（U 保留）→ 0（第二个 C）→ 1，不报警 |
 | H C U H C U… | C 已清零，U 不能恢复旧累计，不报警 |
 | H×7 U H | 只有同时满足 gap / age 边界才会成为第 8 次，否则从 1 开始 |
 | H×7 后长时间无帧，再来 H | 先清过期证据，本次为 1，不报警 |
@@ -283,8 +298,17 @@ def simulate(sequence):
 
 assert simulate(["violation"] * 8)[1] == [8]
 assert simulate(["violation", "helmet"] * 20)[1] == []
-assert simulate(["violation"] * 7 + ["helmet", "violation"])[0]["evidence_count"] == 1
+assert simulate(["violation"] * 6 + ["helmet", "violation"])[1] == []
+assert simulate(["violation"] * 7 + ["helmet", "violation"])[1] == [9]
+assert simulate(["violation"] * 7 + ["helmet", "helmet", "violation"])[1] == []
+assert simulate(["violation"] * 7 + ["helmet", "unknown", "violation"])[1] == [10]
+assert simulate(["violation"] * 7 + ["helmet", "unknown", "helmet", "violation"])[1] == []
 assert simulate(["violation", "helmet", "unknown"] * 20)[1] == []
+
+state, alerts = simulate(["violation"] * 7 + ["helmet", "unknown"])
+assert alerts == []
+assert state["evidence_count"] == 7
+assert state["critical_helmet_pending"] is True
 
 state, _ = simulate(["violation"] * 7)
 assert not advance(state, "violation", 10.0, 8)
@@ -299,7 +323,7 @@ assert state["evidence_count"] == 1
 后续单测还必须覆盖：
 
 1. helmet-only、head-only、同帧双框、低分/覆盖不足 helmet、手持头盔、多人交叉与头部一对一归属。
-2. 插入 unknown 不能把本应不报警的 H/C 序列变成报警；只有预测框、缓存标签、未执行推理都不得增加 hit。
+2. 临界 helmet：H×6 C H 不报警（低计数边界），H×7 C H 报警，H×7 C C H 不报警，H×7 C U H 仍报警，H×7 C U C H 不报警；早期 H C H C 不报警。插入 unknown 不能把本应不报警的早期 H/C 序列变成报警；只有预测框、缓存标签、未执行推理都不得增加 hit。
 3. 同一帧重复/倒退、流 epoch 重置、哨兵 ID、None、有效 ID=0、uint64 字符串往返无损。
 4. gap / age 的恰好边界与超限；完全无帧、反复 LOST/恢复、unknown 混入，都不能刷新真实 hit 时间。
 5. 预测框 unknown 与无输出 LOST 采用相同证据失效边界；轨迹终止不能复活累计。
@@ -329,8 +353,9 @@ assert state["evidence_count"] == 1
 
 本节取代旧稿相应规则，保留更正原因，避免后续又把旧逻辑作为既定约束实现：
 
-- 取消“已累计 7 次就忽略单帧 helmet 反证”的临界保护，以及“合规候选后跳过一帧 head”的宽限。旧逻辑既不统一，也会被 unknown 清除宽限后绕过。
-- 同帧冲突先归为 helmet，单帧有效 helmet 立即清零；不再保留连续两帧 compliant 的独立确认机制。
+- **恢复受限的临界抖动保护**：当 `evidence_count == min_hits - 1` 时，单帧 helmet 只记候选，第二个 helmet 观测才清零（unknown 不打断挂起）；下一帧 violation 直接作为第 `min_hits` 次触发。早期 helmet 仍单帧清零，保持 H C H C… 不报警；不恢复全局“合规候选后跳过一帧 head”的宽限。
+- unknown 本身不清除临界候选，也不增加 hit；第二个 C、gap/age 过期、区域退出、轨迹终止或冷却会清除挂起。因此 C U H 仍按第 8 次触发，C U C 仍算第二个 helmet 并清零。
+- 同帧冲突先归为 helmet；非临界单帧有效 helmet 立即清零，临界时需第二个 helmet 观测（unknown 不打断）确认；不引入全局连续两帧 compliant 机制。
 - helmet-only 不再被定义为必然 unknown；须先实现可信的头部归属。
 - hit 数量确认与真实时间过期并存；取消“处理帧数能保证实际时间稳定”的错误解释，恢复也不得伪造最新 hit。
 - 删除 bbox/中心距离跨新 ID 继承、short-event 专用阈值与 exit-alarm 分支，避免 v1 在身份不可靠时拼证据或降低确认门槛。
@@ -339,7 +364,7 @@ assert state["evidence_count"] == 1
 
 ## 9. 待验证与后续范围
 
-- helmet-only 头部关联的可执行方法、阈值和数据集；单帧 helmet 误检导致的漏报取舍。
+- helmet-only 头部关联的可执行方法、阈值和数据集；临界单帧 helmet 抖动保护（7 次后单帧 C 不清零、下一 H 直接触发）的误报/漏报取舍。
 - 实际 SDK/绑定下的新鲜推理标记、SGIE 缓存策略、tracker 配置及其它规则兼容性。
 - gap / age 初值与最低有效 FPS、误报/漏报及确认延迟的联合标定。
 - 平台对逐目标通知、uint64 字符串 ID、epoch 与可选证据字段的兼容性。
@@ -350,6 +375,7 @@ assert state["evidence_count"] == 1
 
 - 本次不修改运行代码、部署配置、模型权重、门限或预处理，也不执行生产变更。
 - v1 不解决 tracker 内部 ID switch、同 ID 串人或模型持续误判；按 ID 隔离不等于真实身份绝对正确。
+- 临界单帧 helmet 被当作抖动，可能让“真实短暂合规”被计入违规；这是为不丢第 8 次证据做的取舍。
 - 不承诺跨轨迹、跨管线重启的人级去重，也不因少了一次 hit 就补发不足阈值的报警。
 - 不把截图再推理的结果当成原判定帧结果，不把“已有追踪框”当成持续违规证据。
 - 文档内自检不替代标注回放、DeepStream 实测和现场标定。
