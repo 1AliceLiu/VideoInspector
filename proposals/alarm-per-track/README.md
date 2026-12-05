@@ -2,6 +2,7 @@
 
 - 状态：**方案已修订；仅更新本文档，未改运行代码、未改部署配置、未实测**
 - 日期：2026-12-05
+- 修订：恢复临界点保护——`H×7 C H` 的第 8 次 H 仍报警；第二个有效 helmet 才清零，unknown 不解除挂起（见 §8）。
 - v1 范围：仅 `no_helmet`；其它违规规则及 presence 型区域入侵保持现有状态机。
 - 核心语义：**同一目标的有效违规命中达到规则阈值；有效 helmet 通常立即打断，但只剩最后一次确认时，单帧 helmet 按抖动候选处理；unknown 不加分且有硬有效期。**
 - 本文中的时间初值是回放起点，不是已验证的生产参数；目标关联、推理新鲜度及性能须通过 §7 验证。
@@ -15,7 +16,7 @@
 v1 改为同一轨迹内的时序确认，并约束：
 
 - 不同目标不能拼计数、共享冷却；同一帧多人分别处理，每人每规则至多计一次。
-- 同一人的有效 head / helmet 交替不报警；但只剩最后一次确认时，单帧 helmet 视为抖动候选，不能直接清掉已累计的 `min_hits - 1` 次证据。
+- 同一人的有效 head / helmet 交替（未到临界点）不报警；但只剩最后一次确认时，单帧 helmet 视为抖动候选，不能直接清掉已累计的 `min_hits - 1` 次证据。
 - 只追踪到人、只有预测框、缓存标签、没有收到新帧，都不构成新的违规证据。
 - 已有命中必须足够新；unknown、LOST、恢复均不能延长旧证据寿命。
 - tracker ID 是轨迹标识，不是人员身份的绝对证明；v1 不做跨新 ID 的证据或冷却继承。
@@ -119,6 +120,9 @@ def advance(state, observation, now, frame_number, min_hits=8,
     if frame_number <= state["last_frame_number"]:
         return False
     state["last_frame_number"] = frame_number
+    if now < state["cooldown_until"]:
+        reset_evidence(state)
+        return False
     if observation == "helmet":
         if min_hits > 1 and state["evidence_count"] == min_hits - 1:
             # 只剩最后一次确认：单帧 helmet 只作抖动候选；
@@ -130,12 +134,10 @@ def advance(state, observation, now, frame_number, min_hits=8,
         else:
             reset_evidence(state)
         return False
-    if now < state["cooldown_until"]:
-        reset_evidence(state)
-        return False
     if observation != "violation":
         # unknown 本身不增加、也不清除临界挂起；挂起由第二个 C、gap/age 过期、区域退出、轨迹终止或冷却清理
         return False
+    state["critical_helmet_pending"] = False
     if not state["evidence_count"]:
         state["first_hit_at"] = now
     state["last_hit_at"] = now
@@ -299,10 +301,12 @@ def simulate(sequence):
 assert simulate(["violation"] * 8)[1] == [8]
 assert simulate(["violation", "helmet"] * 20)[1] == []
 assert simulate(["violation"] * 6 + ["helmet", "violation"])[1] == []
+assert simulate(["violation"] * 6 + ["helmet", "violation"])[0]["evidence_count"] == 1
 assert simulate(["violation"] * 7 + ["helmet", "violation"])[1] == [9]
 assert simulate(["violation"] * 7 + ["helmet", "helmet", "violation"])[1] == []
 assert simulate(["violation"] * 7 + ["helmet", "unknown", "violation"])[1] == [10]
 assert simulate(["violation"] * 7 + ["helmet", "unknown", "helmet", "violation"])[1] == []
+assert simulate(["violation"] * 7 + ["helmet"] + ["unknown"] * 20)[1] == []
 assert simulate(["violation", "helmet", "unknown"] * 20)[1] == []
 
 state, alerts = simulate(["violation"] * 7 + ["helmet", "unknown"])
@@ -364,7 +368,7 @@ assert state["evidence_count"] == 1
 
 ## 9. 待验证与后续范围
 
-- helmet-only 头部关联的可执行方法、阈值和数据集；临界单帧 helmet 抖动保护（7 次后单帧 C 不清零、下一 H 直接触发）的误报/漏报取舍。
+- helmet-only 头部关联的可执行方法、阈值和数据集；临界单帧 helmet 抖动保护（7 次后单帧 C 不清零、下一 H 直接触发）的误报/漏报取舍，以及第二个 helmet 误检导致 7 次累计被清零、低计数下单帧 helmet 仍会清零的边界。
 - 实际 SDK/绑定下的新鲜推理标记、SGIE 缓存策略、tracker 配置及其它规则兼容性。
 - gap / age 初值与最低有效 FPS、误报/漏报及确认延迟的联合标定。
 - 平台对逐目标通知、uint64 字符串 ID、epoch 与可选证据字段的兼容性。
