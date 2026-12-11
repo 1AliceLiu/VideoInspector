@@ -203,7 +203,7 @@ cameras:
 
   - id: "891"
     name: "Mobile Camera 0891"
-    rtsp_url: "rtsp://118.140.234.166:8554/dahua1000352"
+    rtsp_url: "rtsp://123.136.1.10:8554/dahua/13402"
     enabled: true
     active_rules: ["smoking"]
   
@@ -367,7 +367,7 @@ cameras:
 
   - id: "2639"
     name: "AI Camera2639"
-    rtsp_url: "rtsp://118.140.234.166:8554/dahua1003143"
+    rtsp_url: "rtsp://123.136.1.10:8554/dahua/13400"
     enabled: true
     active_rules: ["no_helmet", "smoking"]    
 

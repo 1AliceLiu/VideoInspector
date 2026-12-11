@@ -165,11 +165,12 @@ cameras:
   - smoking
 - id: '2639'
   name: AI Camera2639
-  rtsp_url: rtsp://118.140.234.166:8554/dahua1003143
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/13400
   enabled: true
   active_rules:
   - no_helmet
   - smoking
+  source_mode: direct
 - id: '2667'
   name: AI Camera2667
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003157
@@ -197,12 +198,14 @@ cameras:
   enabled: true
   active_rules:
   - no_helmet
+  - no_vest
 - id: '2742'
   name: AI Camera2742
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003235
   enabled: true
   active_rules:
   - no_helmet
+  - no_vest
 - id: '496'
   name: AI Camera496
   rtsp_url: rtsp://118.140.234.166:8554/dahua1000362
@@ -278,6 +281,15 @@ cameras:
   enabled: true
   active_rules:
   - no_helmet
+- id: '733'
+  name: AI Camera733
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/14425
+  active_rules:
+  - smoking
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
