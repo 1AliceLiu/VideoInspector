@@ -9,7 +9,7 @@ from pathlib import Path
 from server.api.config_store import ConfigStore
 from server.api.errors import ApiError
 
-DEFAULT_MAX_CAMERAS_PER_NODE = 32
+DEFAULT_MAX_CAMERAS_PER_NODE = 40
 
 
 def _read_json(path: Path) -> dict:

@@ -81,6 +81,13 @@ class PipelineBuilder:
             if rule.trigger != TRIGGER_PRESENCE
         }
         self.cameras = [c for c in config.get("cameras") or [] if c.get("enabled", True)]
+        # 相机级 person 阈值覆盖；未配置的相机沿用全局 model.person_conf_threshold。
+        self.person_conf_by_source = {
+            i: float(cam.get("person_conf_threshold")
+                     if cam.get("person_conf_threshold") is not None
+                     else self.person_conf_threshold)
+            for i, cam in enumerate(self.cameras)
+        }
 
     # ------------------------------------------------------------------ 构建
     def build(self, logger, health=None) -> dict:
@@ -89,6 +96,13 @@ class PipelineBuilder:
         health: 可选 SourceHealthMonitor，接到 SafetyProbe 做逐路帧计数。
         """
         cfg = self.config
+        overrides = {
+            cam["id"]: cam["person_conf_threshold"]
+            for cam in self.cameras
+            if cam.get("person_conf_threshold") is not None
+        }
+        if overrides:
+            logger.info("person_conf_threshold 相机级覆盖: {}", overrides)
         num = len(self.cameras)
         out = cfg.get("output")
 
@@ -123,6 +137,7 @@ class PipelineBuilder:
             gies=self.gies, rules=self.rules,
             person_uid=self.person_uid,
             person_conf_threshold=self.person_conf_threshold,
+            person_conf_by_source=self.person_conf_by_source,
             active_rules_by_source=self._active_rules_by_source(),
             health=health,
             mux_width=MUX_WIDTH, mux_height=MUX_HEIGHT,

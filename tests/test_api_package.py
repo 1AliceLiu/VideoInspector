@@ -96,6 +96,28 @@ class ConfigStoreTest(unittest.TestCase):
         self.assertTrue(generated_rules)
         self.assertEqual(generated_rules[0].alert_type, "no_helmet")
 
+    def test_person_conf_threshold_per_camera(self):
+        candidate = self.store.create_camera({
+            "id": "c2",
+            "rtsp_url": "rtsp://u:p@host/s2",
+            "person_conf_threshold": 0.7,
+            "algorithms": [{"id": "no_helmet"}],
+        })
+        self.store.write_raw(candidate)
+        self.assertEqual(self.store.get_camera("c2")["person_conf_threshold"], 0.7)
+
+        candidate = self.store.update_camera("c2", {"person_conf_threshold": 0.72})
+        self.store.write_raw(candidate)
+        self.assertEqual(self.store.get_camera("c2")["person_conf_threshold"], 0.72)
+
+        candidate = self.store.update_camera("c2", {"person_conf_threshold": None})
+        self.store.write_raw(candidate)
+        self.assertIsNone(self.store.get_camera("c2")["person_conf_threshold"])
+
+        with self.assertRaises(ApiError) as ctx:
+            self.store.update_camera("c2", {"person_conf_threshold": 1.2})
+        self.assertEqual(ctx.exception.status, 400)
+
     def test_classifier_threshold_rejected(self):
         with self.assertRaises(ApiError) as ctx:
             self.store.set_algorithms("c1", {"algorithms": [
@@ -188,9 +210,13 @@ class ApiTest(unittest.TestCase):
             return exc.code, json.loads(exc.read())
 
     def test_auth_and_health(self):
-        self.assertEqual(self._request("GET", "/healthz")[0], 200)
+        status, health = self._request("GET", "/healthz")
+        self.assertEqual(status, 200)
+        self.assertEqual(health["max_cameras_per_node"], 40)
         self.assertEqual(self._request("GET", "/v1/cameras")[0], 401)
-        self.assertEqual(self._request("GET", "/v1/cameras", key="test-key")[0], 200)
+        status, cameras = self._request("GET", "/v1/cameras", key="test-key")
+        self.assertEqual(status, 200)
+        self.assertEqual(cameras["max_cameras_per_node"], 40)
 
     def test_create_camera_returns_operation(self):
         status, payload = self._request("POST", "/v1/cameras", {

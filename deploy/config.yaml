@@ -237,7 +237,7 @@ cameras:
     name: "720"
     rtsp_url: "rtsp://118.140.234.166:8554/dahua1001722"
     enabled: true
-    active_rules: ["no_helmet", "no_vest", "smoking"]
+    active_rules: ["no_helmet", "smoking"]
   
   - id: "1439"
     name: "1439"
@@ -291,25 +291,26 @@ cameras:
     name: "AI Camera2633"
     rtsp_url: "rtsp://118.140.234.166:8554/dahua1003138"
     enabled: true
-    active_rules: ["no_helmet", "no_vest", "smoking"]
+    active_rules: ["no_helmet", "smoking"]
 
   - id: "2634"
     name: "AI Camera2634"
     rtsp_url: "rtsp://118.140.234.166:8554/dahua1003139"
     enabled: true
-    active_rules: ["no_helmet", "no_vest", "smoking"]    
+    active_rules: ["no_helmet", "smoking"]    
 
   - id: "2635"
     name: "AI Camera2635"
     rtsp_url: "rtsp://118.140.234.166:8554/dahua1003140"
     enabled: true
-    active_rules: ["no_helmet", "no_vest", "smoking"] 
+    person_conf_threshold: 0.7
+    active_rules: ["no_helmet", "smoking"] 
 
   - id: "2636"
     name: "AI Camera2636"
     rtsp_url: "rtsp://118.140.234.166:8554/dahua1003141"
     enabled: true
-    active_rules: ["no_helmet", "no_vest", "smoking"]  
+    active_rules: ["no_helmet", "smoking"]  
 
   - id: "880"
     name: "AI Camera0880"

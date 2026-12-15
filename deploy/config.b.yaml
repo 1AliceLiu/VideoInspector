@@ -55,6 +55,48 @@ rules:
     vacant_frames: 50
     attribute_threshold: 0.5
     alert_type: intrusion
+  __cam__2634__d3ec16d1__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2634__d3ec16d1__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2636__3075694c__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2636__3075694c__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__720__aeaa8a87__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__720__aeaa8a87__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
 webhook:
   url: http://192.168.1.24:6034/protal/ai-alarm/webhook
   timeout: 10
@@ -134,6 +176,7 @@ cameras:
   - no_helmet
   - no_vest
   - smoking
+  source_mode: direct
 - id: '1924'
   name: AI Camera1924
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002500
@@ -152,17 +195,15 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003139
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
-  - smoking
+  - __cam__2634__d3ec16d1__no_helmet
+  - __cam__2634__d3ec16d1__smoking
 - id: '2636'
   name: AI Camera2636
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003141
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
-  - smoking
+  - __cam__2636__3075694c__no_helmet
+  - __cam__2636__3075694c__smoking
 - id: '2639'
   name: AI Camera2639
   rtsp_url: rtsp://123.136.1.10:8554/dahua/13400
@@ -195,17 +236,19 @@ cameras:
 - id: '2740'
   name: AI Camera2740
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003233
-  enabled: true
+  enabled: false
   active_rules:
   - no_helmet
   - no_vest
+  source_mode: direct
 - id: '2742'
   name: AI Camera2742
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003235
-  enabled: true
+  enabled: false
   active_rules:
   - no_helmet
   - no_vest
+  source_mode: direct
 - id: '496'
   name: AI Camera496
   rtsp_url: rtsp://118.140.234.166:8554/dahua1000362
@@ -230,9 +273,8 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1001722
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
-  - smoking
+  - __cam__720__aeaa8a87__no_helmet
+  - __cam__720__aeaa8a87__smoking
 - id: '880'
   name: AI Camera0880
   rtsp_url: rtsp://118.140.234.166:8554/dahua1000363
@@ -290,6 +332,51 @@ cameras:
   rtsp_url: rtsp://123.136.1.10:8554/dahua/14425
   active_rules:
   - smoking
+- id: '3019'
+  name: AI Camera3019
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/131054
+  active_rules:
+  - no_helmet
+- id: '2721'
+  name: AI Camera2721
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/041083
+  active_rules:
+  - no_helmet
+- id: '2686'
+  name: AI Camera2686
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/041074
+  active_rules:
+  - no_helmet
+- id: '2772'
+  name: AI Camera2772
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/041090
+  active_rules:
+  - no_helmet
+- id: '2485'
+  name: AI Camera2485
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1002993
+  active_rules:
+  - no_helmet
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
@@ -311,4 +398,22 @@ log:
   file: logs/server-b.log
   out_of_zone: false
 api_meta:
-  generated_rules: {}
+  generated_rules:
+    __cam__2634__d3ec16d1__no_helmet:
+      camera_id: '2634'
+      algorithm: no_helmet
+    __cam__2634__d3ec16d1__smoking:
+      camera_id: '2634'
+      algorithm: smoking
+    __cam__2636__3075694c__no_helmet:
+      camera_id: '2636'
+      algorithm: no_helmet
+    __cam__2636__3075694c__smoking:
+      camera_id: '2636'
+      algorithm: smoking
+    __cam__720__aeaa8a87__no_helmet:
+      camera_id: '720'
+      algorithm: no_helmet
+    __cam__720__aeaa8a87__smoking:
+      camera_id: '720'
+      algorithm: smoking

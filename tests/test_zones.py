@@ -102,6 +102,9 @@ class _Manager:
         self.received.append(objects)
         return False
 
+    def note_low_conf(self, objects):
+        pass
+
 
 def _gies_and_rules(rules_raw, gies_raw=None):
     gies_raw = gies_raw or {
@@ -253,6 +256,25 @@ class TestRuleValidation(unittest.TestCase):
             validate_config(cfg, Path("<test>"))
         self.assertIn("锚点检测器", str(ctx.exception))
 
+    def test_camera_person_conf_threshold_range(self):
+        cfg = {
+            "model": {"gies": {
+                "person": {"kind": "detector", "source": "models/person/a.pt", "uid": 1},
+                "helmet": {"kind": "detector", "source": "models/helmet/a.pt",
+                           "uid": 3, "violation": "head"},
+            }},
+            "rules": {"no_helmet": {
+                "gie": "helmet", "cooldown_seconds": 10,
+                "min_detection_count": 3, "attribute_threshold": 0.5}},
+            "cameras": [{"id": "1", "rtsp_url": "rtsp://a", "enabled": True,
+                         "person_conf_threshold": 1.2}],
+        }
+        with self.assertRaises(ValueError) as ctx:
+            validate_config(cfg, Path("<test>"))
+        self.assertIn("person_conf_threshold", str(ctx.exception))
+        cfg["cameras"][0]["person_conf_threshold"] = 0.7
+        validate_config(cfg, Path("<test>"))
+
     def test_2628_config_is_valid(self):
         import yaml
         with open("deploy/config.yaml", encoding="utf-8") as f:
@@ -338,6 +360,31 @@ class TestProbeZoneGate(unittest.TestCase):
         got = mgr[0].received[0]
         self.assertEqual({a.name for a in got[0].attributes}, {"no_helmet", "no_vest"})
         self.assertIsNone(got[0].attributes[0].zone)
+
+    def test_person_threshold_can_override_per_source(self):
+        """相机级阈值只影响该 source；未覆盖的 source 继续用全局值。"""
+        gies, rules = _gies_and_rules({
+            "no_helmet": {"gie": "helmet", "cooldown_seconds": 10,
+                          "min_detection_count": 3, "attribute_threshold": 0.5},
+        })
+        mgr = {0: _Manager("0"), 1: _Manager("1")}
+        probe = SafetyProbe(mgr, gies=gies, rules=rules, person_uid=1,
+                            person_conf_threshold=0.6,
+                            person_conf_by_source={0: 0.7},
+                            active_rules_by_source={0: {"no_helmet"}, 1: {"no_helmet"}},
+                            mux_width=MUX_W, mux_height=MUX_H)
+        probe.handle_metadata(_Batch([
+            _Frame(0, [_Obj(1, 0, 10, 80, 100, conf=0.61)]),   # 2635 历史误报值 → 丢弃
+            _Frame(0, [_Obj(1, 0, 10, 80, 100, conf=0.62)]),   # → 丢弃
+            _Frame(0, [_Obj(1, 0, 10, 80, 100, conf=0.63)]),   # → 丢弃
+            _Frame(0, [_Obj(1, 0, 10, 80, 100, conf=0.70)]),   # 等于 0.7 → 保留
+            _Frame(1, [_Obj(1, 0, 10, 80, 100, conf=0.61)]),   # 无覆盖 → 0.6 保留
+        ]))
+        self.assertEqual(mgr[0].received[0], [])
+        self.assertEqual(mgr[0].received[1], [])
+        self.assertEqual(mgr[0].received[2], [])
+        self.assertEqual(len(mgr[0].received[3]), 1)
+        self.assertEqual(len(mgr[1].received[0]), 1)
 
     def test_presence_rule_does_not_pollute_detector_buckets(self):
         """person uid 不该被当成整帧检测器收集（presence 走独立分支）。"""

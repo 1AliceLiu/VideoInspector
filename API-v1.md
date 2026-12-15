@@ -38,7 +38,7 @@
 - `GET /v1/cameras/{id}` 自动在 A/B 中查找。
 - `algorithm_count` 表示该摄像头当前绑定的算法数量。
 - `GET /v1/algorithms` 以 A 为读取源；启动时校验 A/B 算法目录一致，不一致 API 拒绝启动。
-- 每个节点最多 32 路 enabled 摄像头；超过时新建返回 `409 CAPACITY_EXCEEDED`，启动校验也会拒绝超限配置。
+- 每个节点最多 40 路 enabled 摄像头；超过时新建返回 `409 CAPACITY_EXCEEDED`，启动校验也会拒绝超限配置。
 - 写操作按 camera id 自动路由到 A 或 B，只重载目标节点。
 - 新建摄像头可传 `node`；省略时自动放到 enabled 摄像头较少的一侧（平局放 `a`）。
 - 全局同一时刻只允许一个变更，A/B 写操作串行。
@@ -73,7 +73,7 @@
 - 摄像头可额外携带 ICC 设备编码和通道号；`id` 仍是唯一主键，`device_code`/`channel_no` 用于 ICC 寻址和排障，不要求与 `id` 相同。
 - 算法 ID 来自 `GET /v1/algorithms`。
 - 本服务按**单租户**部署；如果同事平台要分发给多个下游，由同事平台自行做租户隔离和路由。
-- 实例最多 32 路摄像头（引擎硬上限），实际配额另定。
+- 单节点引擎 batch 上限 64；当前每节点配额 40 路，实际部署按 GPU 余量另定。
 
 ### 1.1 写操作通用响应
 
@@ -226,6 +226,7 @@
   "channel_no": "1",
   "source_mode": "icc",
   "rtsp_url": "rtsp://user:***@host/stream",
+  "person_conf_threshold": 0.7,
   "enabled": true,
   "node": "a",
   "algorithms": [
@@ -267,6 +268,7 @@
 | `channel_no` | string? | ICC 通道号，字符串以保留前导零，可选 |
 | `source_mode` | string | `direct` / `icc` / `forwarded`，默认 `direct` |
 | `rtsp_url` | string? | RTSP 地址；响应中密码脱敏。`direct`/`forwarded` 必填；`icc` 可省略，由后端拼接 |
+| `person_conf_threshold` | number? | 相机级 person 置信度阈值（0~1）；省略/null 时回退全局 `model.person_conf_threshold` |
 | `enabled` | boolean | 是否接入管线 |
 | `node` | string | 聚合模式下所属节点：`a` / `b` |
 | `algorithms` | object[] | 绑定的算法及按摄像头参数 |
@@ -319,11 +321,13 @@ Query：`enabled`、`algorithm`、`page`、`page_size`
       }
     }
   ],
-  "total": 1
+  "total": 1,
+  "max_cameras_per_node": 40
 }
 ```
 
 说明：RTSP 密码脱敏；`status` 是运行期状态，查询本身不影响检测热路径。
+顶层 `max_cameras_per_node` 为当前每节点 enabled 摄像头上限（整数），供接入方按真实容量做展示/校验。
 
 ## 5. 摄像头详情
 
@@ -346,6 +350,7 @@ Query：`enabled`、`algorithm`、`page`、`page_size`
   "channel_no": "1",
   "source_mode": "icc",
   "rtsp_url": "rtsp://user:pass@host/stream",
+  "person_conf_threshold": 0.7,
   "enabled": true,
   "node": "a",
   "algorithms": [
@@ -375,9 +380,10 @@ Query：`enabled`、`algorithm`、`page`、`page_size`
 - `source_mode` 省略时：有 `rtsp_url` 视为 `direct`，只有 `device_code` + `channel_no` 视为 `icc`。
 - `source_mode=direct` / `forwarded`：`rtsp_url` 必填。
 - `source_mode=icc`：`device_code` + `channel_no` 必填；`rtsp_url` 可选，传了则以 `rtsp_url` 为准，否则后端按 ICC 模板拼接。
+- `person_conf_threshold` 可选，按相机覆盖全局 person 阈值（0~1，越大越严）。
 - `enabled` 默认 `true`。建议接入新摄像头时先传 `false`，`probe` 通过后再 `PATCH` 启用。
 - 聚合模式可传 `"node": "a" | "b"` 指定节点；省略时放到当前 enabled 摄像头较少的一侧（平局放 `a`）。单节点部署忽略该字段。
-- 每个节点默认最多 32 路 enabled 摄像头，超出返回 `409 CAPACITY_EXCEEDED`。
+- 每个节点默认最多 40 路 enabled 摄像头，超出返回 `409 CAPACITY_EXCEEDED`。
 
 响应 `202`：
 
@@ -406,6 +412,7 @@ Query：`enabled`、`algorithm`、`page`、`page_size`
   "channel_no": "2",
   "source_mode": "forwarded",
   "rtsp_url": "rtsp://...",
+  "person_conf_threshold": 0.7,
   "enabled": true
 }
 ```
@@ -415,10 +422,11 @@ Query：`enabled`、`algorithm`、`page`、`page_size`
 说明：
 
 - `enabled:false` 会从管线移除，但保留配置，之后可以重新启用。
-- 聚合模式下重新启用摄像头也受每节点 32 路 enabled 上限约束，超出返回 `409 CAPACITY_EXCEEDED`。
+- 聚合模式下重新启用摄像头也受每节点 40 路 enabled 上限约束，超出返回 `409 CAPACITY_EXCEEDED`。
 - 不能把最后一个 enabled 摄像头停用；请先启用另一路。
 - 切换 `source_mode`/`rtsp_url` 会触发重建；建议先 `PATCH enabled:false`，改完 `probe` 通过后再启用。
 - 如果把 `source_mode` 改为 `icc`，可以传 `"rtsp_url": null` 清掉旧的直连地址。
+- `person_conf_threshold` 传 `null` 可清除相机级覆盖，恢复全局阈值。
 
 ## 8. 删除摄像头
 
@@ -609,6 +617,7 @@ POST /v1/cameras/1195/algorithms
   "status": "ok",
   "pipeline": "running",
   "config_revision": 42,
+  "max_cameras_per_node": 40,
   "nodes": {
     "a": {"pipeline": "running", "config_revision": 42},
     "b": {"pipeline": "running", "config_revision": 41}
@@ -616,7 +625,7 @@ POST /v1/cameras/1195/algorithms
 }
 ```
 
-聚合模式下 `nodes` 给出各节点状态；任一节点未运行则顶层 `pipeline` 为 `degraded`。不需要鉴权，供平台探活。
+聚合模式下 `nodes` 给出各节点状态；任一节点未运行则顶层 `pipeline` 为 `degraded`。不需要鉴权，供平台探活。顶层 `max_cameras_per_node` 为当前每节点 enabled 摄像头上限（整数）。
 
 ## 12. RTSP 探测
 
@@ -707,7 +716,7 @@ Payload：
 2. ICC 的 RTSP 地址拼接模板、认证方式能否提供？如果后端不拼，是否统一走转发服务的 `rtsp_url`？
 3. classifier 的严格程度用 `loose`/`normal`/`strict` 三档是否够？如果不够，需要几档，是否接受 GPU 开销上升？
 4. Webhook 签名密钥怎么分发？`frame_base64` 是否有大小上限或关闭需求？
-5. 32 路是引擎硬上限，实际单机计划接多少路？是否需要预留扩容空间？
+5. 单节点引擎 batch 上限 64，当前每节点配额 40；实际单机计划接多少路？是否需要预留扩容空间？
 6. `status.online` 按“最近 30 秒内有帧”判定是否合适？`last_alert_at` 默认持久化，是否还需要按算法拆分“每个算法最后告警时间”？
 7. 状态查询频率大概多少（用于评估轮询压力）？
 8. `probe` 结果里的 `resolution`/`codec`/`fps`/`latency_ms` 是否够用？
@@ -721,3 +730,5 @@ Payload：
 | 2026-10-27 | v1.2-draft | 区域限制（zones）写入契约：区域统一返回 `{id, anchor, points}`，接受平台 `RuleId/Points` 形态；`intrusion` 区域入侵与 `vacant_frames`；告警 `zones` / `attributes[].zone` 字段；交付版本 v0.2 |
 | 2026-11-25 | v1.3-draft | B1 A/B 聚合模式：摄像头增加 `node`、`algorithm_count`；`GET /v1/cameras` 合并 A/B；`GET /healthz` 增加 `nodes`；A/B 算法目录一致性校验与每节点 32 路上限 |
 | 2026-11-25 | v1.4-draft | B2 写路由：新建摄像头支持 `node` 自动放置；新增 `POST /v1/cameras/{id}/algorithms` 追加算法；写操作按 camera id 路由 A/B，全局串行，operation 带 `node` |
+| 2026-12-14 | v1.5-draft | 每节点 enabled 上限由 32 调整为 40（`SAFETY_MAX_CAMERAS_PER_NODE`） |
+| 2026-12-14 | v1.6-draft | `GET /healthz` 与 `GET /v1/cameras` 顶层增加 `max_cameras_per_node` 整数字段 |

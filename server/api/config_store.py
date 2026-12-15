@@ -265,9 +265,13 @@ class ConfigStore:
             raise ApiError(400, "INVALID_ARGUMENT", "不允许修改摄像头 id")
         self._validate_camera_fields(payload)
 
-        for key in ("name", "device_code", "channel_no", "source_mode", "rtsp_url", "enabled"):
+        for key in ("name", "device_code", "channel_no", "source_mode", "rtsp_url",
+                    "enabled", "person_conf_threshold"):
             if key in payload:
-                cam[key] = payload[key]
+                if key == "person_conf_threshold" and payload[key] is None:
+                    cam.pop(key, None)   # null = 清除相机级覆盖，回退全局阈值
+                else:
+                    cam[key] = payload[key]
 
         # ICC 模式下改了设备/通道但没显式给 URL 时，清掉旧 URL 让后端按模板重拼；
         # 切到直连/转发模式则必须同时提供新的 rtsp_url。
@@ -403,6 +407,16 @@ class ConfigStore:
                 continue
             if not isinstance(payload[key], expected):
                 raise ApiError(400, "INVALID_ARGUMENT", f"{key} 类型不正确")
+        threshold = payload.get("person_conf_threshold")
+        if threshold is not None and (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or not 0.0 <= threshold <= 1.0
+        ):
+            raise ApiError(
+                400, "INVALID_ARGUMENT",
+                "person_conf_threshold 必须是 0~1 的数值",
+            )
 
     def _camera_from_payload(self, payload: dict) -> dict:
         camera_id = payload.get("id")
@@ -417,6 +431,8 @@ class ConfigStore:
             "source_mode": payload.get("source_mode"),
             "rtsp_url": payload.get("rtsp_url"),
         }
+        if payload.get("person_conf_threshold") is not None:
+            cam["person_conf_threshold"] = float(payload["person_conf_threshold"])
         self._normalize_source(cam)
         return cam
 
@@ -610,6 +626,7 @@ class ConfigStore:
             "channel_no": cam.get("channel_no"),
             "source_mode": cam.get("source_mode", "direct"),
             "rtsp_url": mask_rtsp_url(cam.get("rtsp_url")),
+            "person_conf_threshold": cam.get("person_conf_threshold"),
             "enabled": bool(cam.get("enabled", True)),
             "algorithms": algorithms,
             "algorithm_count": len(algorithms),

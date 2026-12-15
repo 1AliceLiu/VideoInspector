@@ -94,7 +94,8 @@ class SafetyProbe(BatchMetadataOperator):
         gies: {gie_name: GieSpec}，模型拓扑（来自 config）。
         rules: {rule_name: RuleConfig}，告警规则（gie 引用 gies）。
         person_uid: 锚点检测器（person）的 uid。
-        person_conf_threshold: person 置信度门槛（低于视为噪声）。
+        person_conf_threshold: 全局 person 置信度门槛（低于视为噪声）。
+        person_conf_by_source: {source_id: threshold}，相机级覆盖；缺省用全局值。
         active_rules_by_source: {source_id: {rule_name}}，每路摄像头激活的规则。
     """
 
@@ -105,6 +106,7 @@ class SafetyProbe(BatchMetadataOperator):
                  rules: dict[str, RuleConfig] | None = None,
                  person_uid: int = 1,
                  person_conf_threshold: float = 0.6,
+                 person_conf_by_source: dict[int, float] | None = None,
                  active_rules_by_source: dict[int, set[str]] | None = None,
                  health=None,
                  mux_width: int = 1920,
@@ -119,6 +121,8 @@ class SafetyProbe(BatchMetadataOperator):
         self._rules = rules or {}
         self._person_uid = person_uid
         self._person_conf_threshold = person_conf_threshold
+        # source_id → 相机级 person 阈值；缺省回退全局值。
+        self._person_conf_by_source = person_conf_by_source or {}
         self._active_rules_by_source = active_rules_by_source or {}
         self._all_rules = set(self._rules)
         # 区域标定期排障开关：记录「违规成立但人在区域外被淘汰」的命中。
@@ -166,6 +170,8 @@ class SafetyProbe(BatchMetadataOperator):
             if health_record is not None:
                 health_record(source_id)
             active = self._active_rules_by_source.get(source_id, self._all_rules)
+            person_conf_threshold = self._person_conf_by_source.get(
+                source_id, self._person_conf_threshold)
 
             active_detector_uids: set[int] = set()
             for rule_name in active:
@@ -203,7 +209,7 @@ class SafetyProbe(BatchMetadataOperator):
             for obj in frame_meta.object_items:
                 if obj.unique_component_id != self._person_uid:
                     continue
-                if obj.confidence < self._person_conf_threshold:
+                if obj.confidence < person_conf_threshold:
                     if obj.confidence >= 0.25:    # pgie 引擎门 0.25 以上的框才存在
                         low_conf.append(ObjectMeta(
                             class_name="person",

@@ -51,7 +51,8 @@ class ControlPlaneServer(ThreadingHTTPServer):
                  allow_no_auth: bool = False,
                  registry: NodeRegistry | None = None,
                  read_only: bool = False,
-                 workers: dict[str, ApplyWorker] | None = None):
+                 workers: dict[str, ApplyWorker] | None = None,
+                 max_cameras_per_node: int = DEFAULT_MAX_CAMERAS_PER_NODE):
         super().__init__(address, Handler)
         self.store = store
         self.operations = operations
@@ -61,6 +62,11 @@ class ControlPlaneServer(ThreadingHTTPServer):
         self.allow_no_auth = allow_no_auth
         self.registry = registry
         self.workers = workers or {}
+        # 聚合模式以 registry 的配置为准；单节点模式用显式参数/默认值。
+        self.max_cameras_per_node = (
+            registry.max_cameras_per_node if registry is not None
+            else int(max_cameras_per_node)
+        )
         if registry is not None:
             # 聚合模式必须同时具备 operation 和每个节点的 worker 才能写。
             self.read_only = read_only or operations is None or not self.workers
@@ -177,6 +183,7 @@ class Handler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "pipeline": "running" if running else "degraded",
                 "config_revision": max(revisions) if revisions else 0,
+                "max_cameras_per_node": self.server.max_cameras_per_node,
                 "nodes": nodes,
             })
             return
@@ -185,6 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             "status": "ok",
             "pipeline": status.get("pipeline", "unknown"),
             "config_revision": self.server.store.revision(),
+            "max_cameras_per_node": self.server.max_cameras_per_node,
         })
 
     def _list_cameras(self, query: dict):
@@ -206,7 +214,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "INVALID_ARGUMENT", "page/page_size 必须是整数")
         total = len(items)
         start = (page - 1) * size
-        self._json(200, {"items": items[start:start + size], "total": total})
+        self._json(200, {
+            "items": items[start:start + size],
+            "total": total,
+            "max_cameras_per_node": self.server.max_cameras_per_node,
+        })
 
     def _create_camera(self):
         body = self._body()
@@ -405,6 +417,13 @@ def main():
     config_b = os.environ.get("SAFETY_CONFIG_B")
     worker = None
     workers: dict[str, ApplyWorker] = {}
+    try:
+        max_per_node = int(os.environ.get(
+            "SAFETY_MAX_CAMERAS_PER_NODE",
+            str(DEFAULT_MAX_CAMERAS_PER_NODE),
+        ))
+    except ValueError:
+        sys.exit("SAFETY_MAX_CAMERAS_PER_NODE 必须是整数")
 
     if config_a or config_b:
         if not (config_a and config_b):
@@ -418,13 +437,6 @@ def main():
                          or (config_a.parent / "runtime-a")).resolve()
         runtime_b = Path(os.environ.get("SAFETY_RUNTIME_B")
                          or (config_b.parent / "runtime-b")).resolve()
-        try:
-            max_per_node = int(os.environ.get(
-                "SAFETY_MAX_CAMERAS_PER_NODE",
-                str(DEFAULT_MAX_CAMERAS_PER_NODE),
-            ))
-        except ValueError:
-            sys.exit("SAFETY_MAX_CAMERAS_PER_NODE 必须是整数")
 
         registry = NodeRegistry.from_paths(
             {"a": (config_a, runtime_a), "b": (config_b, runtime_b)},
@@ -452,6 +464,7 @@ def main():
             (args.host, args.port), api_key=api_key,
             allow_no_auth=allow_no_auth, registry=registry,
             operations=operations, workers=workers, read_only=read_only,
+            max_cameras_per_node=max_per_node,
         )
         startup = (f"nodes=a,b max_cameras_per_node={max_per_node} "
                    f"read_only={read_only} (a={config_a}, b={config_b})")
@@ -471,7 +484,7 @@ def main():
         server = ControlPlaneServer(
             (args.host, args.port), store, operations, worker,
             api_key=api_key, status_path=runtime_dir / "status.json",
-            allow_no_auth=allow_no_auth,
+            allow_no_auth=allow_no_auth, max_cameras_per_node=max_per_node,
         )
         startup = f"config={config_path}, runtime={runtime_dir}"
 

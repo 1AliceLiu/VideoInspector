@@ -140,7 +140,7 @@ services:
       - SAFETY_RUNTIME_A=/app/deploy/runtime-a
       - SAFETY_RUNTIME_B=/app/deploy/runtime-b
       - SAFETY_API_RUNTIME_DIR=/app/deploy/runtime-api
-      - SAFETY_MAX_CAMERAS_PER_NODE=32
+      - SAFETY_MAX_CAMERAS_PER_NODE=40
       - SAFETY_API_READ_ONLY=0
       - SAFETY_API_KEY=${SAFETY_API_KEY:-}
       - SAFETY_API_ALLOW_NO_AUTH=${SAFETY_API_ALLOW_NO_AUTH:-0}

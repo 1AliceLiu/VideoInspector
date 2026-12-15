@@ -151,6 +151,7 @@ class MultiNodeApiTest(unittest.TestCase):
         status, payload = self._request("GET", "/v1/cameras", key="test-key")
         self.assertEqual(status, 200)
         self.assertEqual(payload["total"], 2)
+        self.assertEqual(payload["max_cameras_per_node"], 40)
         by_id = {item["id"]: item for item in payload["items"]}
         self.assertEqual(by_id["1195"]["node"], "a")
         self.assertEqual(by_id["1195"]["algorithm_count"], 2)
@@ -180,6 +181,7 @@ class MultiNodeApiTest(unittest.TestCase):
         self.assertEqual(payload["nodes"]["a"]["pipeline"], "running")
         self.assertEqual(payload["nodes"]["b"]["pipeline"], "running")
         self.assertEqual(payload["pipeline"], "running")
+        self.assertEqual(payload["max_cameras_per_node"], 40)
 
     def test_auth_required(self):
         self.assertEqual(self._request("GET", "/v1/cameras")[0], 401)
@@ -357,12 +359,12 @@ class MultiNodeApiTest(unittest.TestCase):
             "rtsp_url": f"rtsp://host/{i}",
             "enabled": True,
             "active_rules": ["no_helmet"],
-        } for i in range(33)]
+        } for i in range(41)]
         _write_config(self.config_a, config)
         registry = NodeRegistry.from_paths({
             "a": (self.config_a, self.runtime_a),
             "b": (self.config_b, self.runtime_b),
-        }, max_cameras_per_node=32)
+        })
         with self.assertRaises(ValueError):
             registry.validate()
 

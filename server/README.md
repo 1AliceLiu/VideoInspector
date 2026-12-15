@@ -99,6 +99,7 @@ classifier 属性置信度固定回退 0.5（pyservicemaker 拿不到分类概�
 
 ## 说明
 
-- 告警以「检测到人」为前提：探针跳过 person 置信度 < `person_conf_threshold` 的实体。
+- 告警以「检测到人」为前提：探针跳过 person 置信度 < `person_conf_threshold` 的实体；
+  相机可配 `person_conf_threshold` 覆盖全局值（如现场固定误检物）。
 - 探针不阻塞流线程：JPEG/HTTP 由 executor + daemon 线程异步处理。
 - 生成物（`deploy/generated/` 全目录）皆可由 config + models/ 重建，不入库。
