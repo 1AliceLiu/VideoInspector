@@ -97,6 +97,16 @@ person 的红框 + 违规标签，detector 检测框 / 合规与低置信度 per
 `alert_type` = 规则名（区分报警）；`frame_base64` = nvdsosd 已渲染的 JPEG 证据帧。
 classifier 属性置信度固定回退 0.5（pyservicemaker 拿不到分类概率）。
 
+## VLM 安全带检测（trigger: vlm）
+
+`server/alert/vlm_harness.py` 复用当前 DeepStream 管线的 person 框与证据帧缓存，
+不另建管线/RTSP 连接：每路每 `harness.sample_every` 帧有人的帧取前 `max_persons`
+个 person，整人+躯干裁剪后问 Qwen2.5-VL（颜色+全身后扣式），
+`p_compliant = min(max(p_color_full, p_color_torso), p_style)`，
+低于 `harness.wear_threshold` 判 `no_harness` 并交给既有 `AlertManager`
+规则状态机（冷却/最小连续数/Webhook/区域门）。`rules.no_harness` 需设置
+`trigger: vlm`，`harness.enabled: true`（url/model 缺省复用 `vlm` 节）。
+
 ## 说明
 
 - 告警以「检测到人」为前提：探针跳过 person 置信度 < `person_conf_threshold` 的实体；

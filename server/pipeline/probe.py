@@ -56,7 +56,7 @@ from loguru import logger
 
 from server.metadata import AttributeMeta, ObjectMeta
 from server.model_spec import KIND_CLASSIFIER, KIND_DETECTOR
-from server.alert.rules import RuleConfig, TRIGGER_PRESENCE
+from server.alert.rules import RuleConfig, TRIGGER_PRESENCE, TRIGGER_VLM
 from server.alert.regions import ZoneMatcher, anchor_point
 
 RED = osd.Color(1.0, 0.0, 0.0, 1.0)    # 违规（唯一上屏色）
@@ -111,11 +111,13 @@ class SafetyProbe(BatchMetadataOperator):
                  health=None,
                  mux_width: int = 1920,
                  mux_height: int = 1080,
-                 log_out_of_zone: bool = False):
+                 log_out_of_zone: bool = False,
+                 harness_sampler=None):
         super().__init__()
         self._managers = alert_managers
         self._executor = executor
         self._frame_cache = frame_cache
+        self._harness_sampler = harness_sampler
         self._health = health   # SourceHealthMonitor（可选）: 逐路帧计数供看门狗判定
         self._gies = gies or {}
         self._rules = rules or {}
@@ -139,11 +141,15 @@ class SafetyProbe(BatchMetadataOperator):
         #   - presence 型只看「区域内有没有人」，不看任何违规属性
         self._matchers: dict[str, ZoneMatcher] = {}
         self._presence_rules: set[str] = set()
+        self._vlm_rules: set[str] = set()
         for rule_name, rule in self._rules.items():
             spec = self._gies[rule.gie]
             self._rule_binding[rule_name] = (spec.uid, spec.kind, spec.violation)
             if spec.violation:
                 self._known_labels.add(spec.violation)
+            if rule.trigger == TRIGGER_VLM:
+                self._vlm_rules.add(rule_name)
+                continue
             if rule.trigger == TRIGGER_PRESENCE and rule.zones:
                 self._presence_rules.add(rule_name)
             if rule.zones:
@@ -175,6 +181,8 @@ class SafetyProbe(BatchMetadataOperator):
 
             active_detector_uids: set[int] = set()
             for rule_name in active:
+                if rule_name in self._vlm_rules:
+                    continue
                 uid, kind, violation = self._rule_binding[rule_name]
                 # presence 型规则挂的是锚点(person)本身，不参与「整帧检测器空间关联」
                 # 收集；否则 person uid 会进这个集合却被下面第一趟 continue 跳过，
@@ -238,6 +246,8 @@ class SafetyProbe(BatchMetadataOperator):
 
                 attrs: list[AttributeMeta] = []
                 for rule_name in active:
+                    if rule_name in self._vlm_rules:
+                        continue
                     rule = self._rules[rule_name]
                     uid, kind, violation = self._rule_binding[rule_name]
 
@@ -312,6 +322,9 @@ class SafetyProbe(BatchMetadataOperator):
                 manager.handle(objects, snapshot=snapshot,
                                executor=self._executor, frame_info=frame_info)
                 manager.note_low_conf(low_conf)
+                if self._harness_sampler is not None:
+                    self._harness_sampler.observe(
+                        source_id, getattr(frame_meta, "frame_number", -1), objects)
             elif objects:
                 logger.debug("source_id={} 无对应 AlertManager，跳过告警判定", source_id)
 

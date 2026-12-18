@@ -75,9 +75,10 @@ rules:
 
   no_harness:
     gie: harness_cls
+    trigger: vlm
     cooldown_seconds: 30
-    min_detection_count: 5
-    attribute_threshold: 0.7
+    min_detection_count: 3
+    attribute_threshold: 0.35
 
   smoking:
     gie: smoke
@@ -163,6 +164,14 @@ vlm:
   audit_workers: 8       # 判定并发；实测全画面一轮约 9 框×3 问，1 秒内可消化
   audit_max_per_cycle: 6 # 每路每轮最多新审框数（防突发灌爆，余量排队下轮）
   audit_dump_dir: temp2/vlm-audit   # 命中(两级确认)证据图落盘；置空则不要图
+
+harness:
+  enabled: true
+  wear_threshold: 0.65
+  sample_every: 12
+  max_persons: 3
+  workers: 4
+  timeout: 15
 
 # -----------------------------------------------------------------------------
 # 摄像头列表

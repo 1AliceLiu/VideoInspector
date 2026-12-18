@@ -4,7 +4,7 @@
 import yaml
 from pathlib import Path
 
-from server.alert.rules import parse_rules, TRIGGER_PRESENCE
+from server.alert.rules import parse_rules, TRIGGER_PRESENCE, TRIGGER_VLM
 from server.model_spec import parse_gies, KIND_DETECTOR
 
 
@@ -65,6 +65,12 @@ def validate_config(config: dict, path: Path):
         except ValueError as exc:
             errors.append(str(exc))
 
+    harness_cfg = config.get("harness") or {}
+    if not isinstance(harness_cfg, dict):
+        errors.append("harness 必须是对象")
+        harness_cfg = {}
+    harness_enabled = bool(harness_cfg.get("enabled"))
+
     cameras = [c for c in config.get("cameras") or [] if c.get("enabled", True)]
     if not cameras:
         errors.append("cameras 必须是非空列表（至少一个 enabled=true）")
@@ -108,6 +114,11 @@ def validate_config(config: dict, path: Path):
                         f"但未绑定 zones —— 任何位置出现人员都会判为入侵；"
                         "请为该摄像头配置区域，或从 active_rules 中移除该规则"
                     )
+                if rule is not None and rule.trigger == TRIGGER_VLM and not harness_enabled:
+                    errors.append(
+                        f"cameras[{cam.get('id')}] 生效的规则 {name} 是 vlm 型（大模型直接判定），"
+                        "但 harness.enabled 未开启；请在配置中启用 harness 节"
+                    )
 
     # VLM 复核（吸烟等告警二次确认，见 alert/vlm_review.py）：开启时 url 必填，
     # rules 必须引用已定义规则，防止启动后复核门静默失效。
@@ -131,6 +142,33 @@ def validate_config(config: dict, path: Path):
         thr = gate.get("threshold")
         if thr is not None and not (isinstance(thr, (int, float)) and 0.0 < thr <= 1.0):
             errors.append(f"vlm.score_gate.threshold 必须在 (0,1] 内，当前: {thr!r}")
+
+    if "enabled" in harness_cfg and not isinstance(harness_cfg.get("enabled"), bool):
+        errors.append(f"harness.enabled 必须是布尔值，当前: {harness_cfg.get('enabled')!r}")
+    for key in ("sample_every", "max_persons", "workers"):
+        value = harness_cfg.get(key)
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int) or value < 1
+        ):
+            errors.append(f"harness.{key} 必须是 >=1 的整数，当前: {value!r}")
+    wear = harness_cfg.get("wear_threshold")
+    if wear is not None and (
+        isinstance(wear, bool) or not isinstance(wear, (int, float))
+        or not 0.0 <= wear <= 1.0
+    ):
+        errors.append(f"harness.wear_threshold 必须在 0~1 内，当前: {wear!r}")
+    h_timeout = harness_cfg.get("timeout")
+    if h_timeout is not None and (
+        isinstance(h_timeout, bool) or not isinstance(h_timeout, (int, float))
+        or h_timeout <= 0
+    ):
+        errors.append(f"harness.timeout 必须是正数，当前: {h_timeout!r}")
+    if harness_enabled:
+        vlm_cfg = config.get("vlm") or {}
+        if not (harness_cfg.get("url") or vlm_cfg.get("url")):
+            errors.append("harness.enabled=true 时 harness.url 或 vlm.url 为必填项")
+        if not (harness_cfg.get("model") or vlm_cfg.get("model")):
+            errors.append("harness.enabled=true 时 harness.model 或 vlm.model 为必填项")
 
     webhook = config.get("webhook") or {}
     timeout = webhook.get("timeout")

@@ -7,7 +7,8 @@
   - min_detection_count: 连续检测到违规的帧数阈值（防单帧误报）
   - attribute_threshold: 违规置信度门限；detector 作空间关联门限，
                          classifier 重写进 INI 的 classifier-threshold
-  - trigger: violation(默认，命中违规属性才告警) | presence(区域内出现即告警)
+  - trigger: violation(默认，命中违规属性才告警) | presence(区域内出现即告警) |
+             vlm(由 server.alert.vlm_harness 直接调用大模型判定，探针不处理该规则)
   - zones:   本规则的空间作用域（归一化多边形，见 alert.regions）。
              **省略 = 全图生效**；presence 型规则必须绑定区域（否则退化成
              「画面里有任何人 = 入侵」，启动期直接拒绝）
@@ -27,7 +28,8 @@ from server.alert.regions import parse_zones
 
 TRIGGER_VIOLATION = "violation"   # 违规属性命中（现有 PPE 类算法）
 TRIGGER_PRESENCE = "presence"     # 区域内出现目标即命中（区域入侵）
-KNOWN_TRIGGERS = (TRIGGER_VIOLATION, TRIGGER_PRESENCE)
+TRIGGER_VLM = "vlm"               # VLM 直接判定（安全带大模型检测）
+KNOWN_TRIGGERS = (TRIGGER_VIOLATION, TRIGGER_PRESENCE, TRIGGER_VLM)
 
 
 @dataclass(frozen=True)

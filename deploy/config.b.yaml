@@ -39,9 +39,10 @@ rules:
     attribute_threshold: 0.8
   no_harness:
     gie: harness_cls
+    trigger: vlm
     cooldown_seconds: 30
-    min_detection_count: 5
-    attribute_threshold: 0.7
+    min_detection_count: 3
+    attribute_threshold: 0.35
   smoking:
     gie: smoke
     cooldown_seconds: 30
@@ -97,6 +98,21 @@ rules:
     attribute_threshold: 0.75
     display_name: smoking
     alert_type: smoking
+  __cam__2485__d88c6e8e__no_helmet:
+    gie: helmet
+    cooldown_seconds: 5
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2485__d88c6e8e__no_harness:
+    gie: harness_cls
+    trigger: vlm
+    cooldown_seconds: 5
+    min_detection_count: 3
+    attribute_threshold: 0.35
+    display_name: no_harness
+    alert_type: no_harness
 webhook:
   url: http://192.168.1.24:6034/protal/ai-alarm/webhook
   timeout: 10
@@ -125,6 +141,13 @@ vlm:
   audit_workers: 8
   audit_max_per_cycle: 6
   audit_dump_dir: temp2/vlm-audit
+harness:
+  enabled: true
+  wear_threshold: 0.65
+  sample_every: 12
+  max_persons: 3
+  workers: 4
+  timeout: 15
 cameras:
 - id: '1096'
   name: AI Camera1096
@@ -376,12 +399,13 @@ cameras:
   source_mode: direct
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002993
   active_rules:
-  - no_helmet
+  - __cam__2485__d88c6e8e__no_helmet
+  - __cam__2485__d88c6e8e__no_harness
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
   reconnect:
-    attempts: 10
+    attempts: 120
     timeout: 10
     interval: 10
     latency: 500
@@ -417,3 +441,9 @@ api_meta:
     __cam__720__aeaa8a87__smoking:
       camera_id: '720'
       algorithm: smoking
+    __cam__2485__d88c6e8e__no_helmet:
+      camera_id: '2485'
+      algorithm: no_helmet
+    __cam__2485__d88c6e8e__no_harness:
+      camera_id: '2485'
+      algorithm: no_harness

@@ -51,11 +51,14 @@ rules:
     min_detection_count: 15
     attribute_threshold: 0.8
 
+  # VLM 直接判定规则（server/alert/vlm_harness.py）：复用既有 person 框与证据帧，
+  # 按 harness.wear_threshold 判定；attribute_threshold 为校验占位，不参与判定。
   no_harness:
     gie: harness_cls
+    trigger: vlm
     cooldown_seconds: 30
-    min_detection_count: 5
-    attribute_threshold: 0.7
+    min_detection_count: 3
+    attribute_threshold: 0.35
 
   smoking:
     gie: smoke
@@ -73,6 +76,17 @@ rules:
     vacant_frames: 50
     attribute_threshold: 0.5      # presence 不使用；校验器要求必填，占位
     alert_type: intrusion
+
+# VLM 安全带检测（trigger: vlm 规则，如 no_harness）：不新建 DeepStream 管线，
+# 复用当前管线的 person 框与 FrameCache 帧；url/model 缺省复用 vlm 节。
+# 启用前请同时配置 vlm.url/model（或在本节显式填写）并把 enabled 改为 true。
+harness:
+  enabled: false
+  wear_threshold: 0.65
+  sample_every: 12
+  max_persons: 3
+  workers: 4
+  timeout: 15
 
 # 控制面 API 会写这个地址；请改成同事平台真实的 webhook 接收地址。
 webhook:

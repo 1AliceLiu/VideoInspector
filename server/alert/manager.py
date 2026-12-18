@@ -23,7 +23,7 @@ from loguru import logger
 from server.metadata import ObjectMeta
 from server.alert import vlm_review
 from server.alert.regions import Zone
-from server.alert.rules import RuleConfig, TRIGGER_PRESENCE
+from server.alert.rules import RuleConfig, TRIGGER_PRESENCE, TRIGGER_VLM
 from server.alert.webhook import WebhookAlerter
 
 
@@ -237,6 +237,9 @@ class AlertManager:
         self.last_objects = objects
         triggered = False
         for rule_name, state in self._rule_states.items():
+            # VLM 规则由异步采样结果驱动；普通视频帧的“无违规”会误衰减其连续计数。
+            if state.rule.trigger == TRIGGER_VLM:
+                continue
             alert_type = state.rule.alert_type or rule_name
             # 只挑携带本规则违规属性的对象
             alert_objects = [
@@ -256,11 +259,31 @@ class AlertManager:
                 triggered = True
         return triggered
 
+    def handle_vlm_frame(self, rule_name: str, alert_objects: list[ObjectMeta],
+                          snapshot=None, review: dict | None = None,
+                          executor=None) -> bool:
+        """VLM 直接判定型规则（trigger=vlm）的异步帧结果入口。
+
+        由 server.alert.vlm_harness 在 VLM 判定完成后调用：hit 列表为空表示本采样帧
+        未确认违规（用于既有状态机衰减），非空则携带 no_harness 属性进入冷却/触发。
+        不覆盖 last_objects/last_low_objects（它们属于管线逐帧检测结果）。
+        """
+        state = self._rule_states.get(rule_name)
+        if state is None:
+            return False
+        alert_type = state.rule.alert_type or rule_name
+        fired = state.handle(alert_objects)
+        if not fired:
+            return False
+        self._trigger(rule_name, alert_type, fired, snapshot, executor,
+                      review=review)
+        return True
+
     # ------------------------------------------------------------------
     # 内部方法
     # ------------------------------------------------------------------
     def _trigger(self, rule_name: str, alert_type: str, alert_objects: list[ObjectMeta],
-                 snapshot, executor=None, frame_info=None):
+                 snapshot, executor=None, frame_info=None, review: dict | None = None):
         """触发告警：轻量调度 → 卸载所有重操作到 executor。
 
         本方法在检测线程中运行，仅做日志记录和状态更新。
@@ -291,8 +314,9 @@ class AlertManager:
 
         # JPEG 编码在 executor 线程，base64/JSON/HTTP 由 daemon 线程 fire-and-forget。
         # snapshot 为 None 时仍推送（frame_base64=null），保证无证据帧时不丢告警。
-        # 命中 vlm.rules 的规则改走大模型复核线程（内部自取 executor/webhook 推送）。
-        if self.webhook and self._vlm_review_enabled(rule_name):
+        # 命中 vlm.rules 的规则改走大模型复核线程（内部自取 executor/webhook 推送）；
+        # VLM 直接判定（review 已由 vlm_harness 生成）跳过二级复核直接推送。
+        if self.webhook and review is None and self._vlm_review_enabled(rule_name):
             threading.Thread(
                 target=self._vlm_review,
                 args=(rule_name, alert_type, alert_objects, snapshot, iso_timestamp),
@@ -303,6 +327,7 @@ class AlertManager:
             executor.submit(
                 self._build_and_send,
                 rule_name, alert_type, snapshot, alert_objects, iso_timestamp,
+                review,
             )
 
     def _log_evidence_sync(self, alert_type: str, frame_info):

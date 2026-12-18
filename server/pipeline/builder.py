@@ -8,7 +8,7 @@ from pathlib import Path
 from pyservicemaker import Pipeline, Probe
 
 from server.alert.manager import AlertManager
-from server.alert.rules import parse_rules, TRIGGER_PRESENCE
+from server.alert.rules import parse_rules, TRIGGER_PRESENCE, TRIGGER_VLM
 from server.alert.webhook import WebhookAlerter
 from server.config import DEFAULT_RECONNECT
 from server.model_spec import KIND_CLASSIFIER, KIND_DETECTOR, anchor_uid, parse_gies
@@ -78,7 +78,7 @@ class PipelineBuilder:
         self.gie_thresholds = {
             rule.gie: rule.attribute_threshold
             for rule in self.rules.values()
-            if rule.trigger != TRIGGER_PRESENCE
+            if rule.trigger not in (TRIGGER_PRESENCE, TRIGGER_VLM)
         }
         self.cameras = [c for c in config.get("cameras") or [] if c.get("enabled", True)]
         # 相机级 person 阈值覆盖；未配置的相机沿用全局 model.person_conf_threshold。
@@ -114,6 +114,14 @@ class PipelineBuilder:
 
         executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="webhook")
         self.alert_managers = self._build_alert_managers(cfg, executor, logger, frame_cache)
+        harness_sampler = None
+        if (cfg.get("harness") or {}).get("enabled"):
+            from server.alert import vlm_harness
+            harness_sampler = vlm_harness.start(
+                frame_cache, self.alert_managers, self.rules,
+                self._active_rules_by_source(), cfg,
+                executor=executor, mux_width=MUX_WIDTH, mux_height=MUX_HEIGHT,
+            )
         vlm_cfg = cfg.get("vlm") or {}
         if vlm_cfg.get("enabled") and vlm_cfg.get("audit"):
             from server.alert import vlm_audit   # 空闲期 GPU 巡检，默认关闭
@@ -142,6 +150,7 @@ class PipelineBuilder:
             health=health,
             mux_width=MUX_WIDTH, mux_height=MUX_HEIGHT,
             log_out_of_zone=out_of_zone,
+            harness_sampler=harness_sampler,
         )))
         p.attach(last_infer, "measure_fps_probe", name="fps-probe")
 

@@ -39,9 +39,10 @@ rules:
     attribute_threshold: 0.8
   no_harness:
     gie: harness_cls
+    trigger: vlm
     cooldown_seconds: 30
-    min_detection_count: 5
-    attribute_threshold: 0.7
+    min_detection_count: 3
+    attribute_threshold: 0.35
   smoking:
     gie: smoke
     cooldown_seconds: 30
@@ -224,6 +225,13 @@ vlm:
   audit_workers: 8
   audit_max_per_cycle: 6
   audit_dump_dir: temp2/vlm-audit
+harness:
+  enabled: true
+  wear_threshold: 0.65
+  sample_every: 12
+  max_persons: 3
+  workers: 4
+  timeout: 15
 cameras:
 - id: '1195'
   name: '1195'
@@ -476,6 +484,25 @@ cameras:
   active_rules:
   - __cam__1898__582f6c0f__no_helmet
   - __cam__1898__582f6c0f__intrusion
+  person_conf_threshold: 0.7
+- id: '1814'
+  name: AI Camera1814
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1002041
+  active_rules:
+  - no_helmet
+- id: '1815'
+  name: AI Camera1815
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://118.140.234.166:8554/dahua1002042
+  active_rules:
+  - no_helmet
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
