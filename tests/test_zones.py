@@ -256,7 +256,7 @@ class TestRuleValidation(unittest.TestCase):
             validate_config(cfg, Path("<test>"))
         self.assertIn("锚点检测器", str(ctx.exception))
 
-    def test_camera_person_conf_threshold_range(self):
+    def test_camera_conf_threshold_range(self):
         cfg = {
             "model": {"gies": {
                 "person": {"kind": "detector", "source": "models/person/a.pt", "uid": 1},
@@ -267,12 +267,12 @@ class TestRuleValidation(unittest.TestCase):
                 "gie": "helmet", "cooldown_seconds": 10,
                 "min_detection_count": 3, "attribute_threshold": 0.5}},
             "cameras": [{"id": "1", "rtsp_url": "rtsp://a", "enabled": True,
-                         "person_conf_threshold": 1.2}],
+                         "conf_threshold": 1.2}],
         }
         with self.assertRaises(ValueError) as ctx:
             validate_config(cfg, Path("<test>"))
-        self.assertIn("person_conf_threshold", str(ctx.exception))
-        cfg["cameras"][0]["person_conf_threshold"] = 0.7
+        self.assertIn("conf_threshold", str(ctx.exception))
+        cfg["cameras"][0]["conf_threshold"] = 0.7
         validate_config(cfg, Path("<test>"))
 
     def test_2628_config_is_valid(self):

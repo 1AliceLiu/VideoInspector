@@ -22,6 +22,7 @@ import yaml
 
 from server.config import validate_config
 from server.alert.regions import parse_zones
+from server.alert.rules import TRIGGER_PRESENCE, TRIGGER_VLM
 from server.model_spec import KIND_CLASSIFIER, KIND_DETECTOR, parse_gies
 from server.api.errors import ApiError
 from server.api.util import atomic_write_json, atomic_write_text, mask_rtsp_url, now_iso
@@ -172,20 +173,26 @@ class ConfigStore:
                 "cooldown_seconds": {
                     "type": "number", "min": 0,
                     "default": rule.get("cooldown_seconds", 0),
+                    "note": ("按摄像头可调；告警冷却秒数（最短间隔），实际间隔还受 "
+                             "min_detection_count/采样与推理耗时影响"),
                 },
                 "min_detection_count": {
                     "type": "integer", "min": 1,
                     "default": rule.get("min_detection_count", 1),
+                    "note": ("连续命中/采样帧数阈值；越大越稳但触发越慢，"
+                             "no_harness 为连续 VLM 采样帧数"),
                 },
             }
             gie_kind = gie.kind if gie is not None else None
-            presence = (rule or {}).get("trigger") == "presence"
+            trigger = (rule or {}).get("trigger")
+            presence = trigger == TRIGGER_PRESENCE
+            vlm = trigger == TRIGGER_VLM
             if gie_kind == KIND_DETECTOR and not presence:
                 schema["attribute_threshold"] = {
                     "type": "number", "min": 0, "max": 1,
                     "default": rule.get("attribute_threshold", 0.5),
                 }
-            elif gie_kind == KIND_CLASSIFIER:
+            elif gie_kind == KIND_CLASSIFIER and not vlm:
                 schema["profile"] = {
                     "type": "string",
                     "enum": ["loose", "normal", "strict"],
@@ -193,7 +200,7 @@ class ConfigStore:
                     "supported": False,
                     "note": "v0.2 仅支持全局配置；按摄像头阈值需要下一版",
                 }
-            # 区域能力：省略 zones = 全图生效；presence 型（区域入侵）必须给出
+            # 区域能力：普通算法省略 zones = 全图；presence 型（区域入侵）必须由接入方定义
             schema["zones"] = {
                 "type": "array",
                 "items": {
@@ -201,10 +208,12 @@ class ConfigStore:
                     "anchor": {"enum": ["feet", "center"], "default": "feet"},
                     "points": "array of [x, y], 归一化 0~1, >=3 顶点",
                 },
-                "required": (rule or {}).get("trigger") == "presence",
-                "note": "省略则本算法在全图判定；给出则仅区域内命中才告警",
+                "required": presence,
+                "note": ("必填：由接入方定义监测区域（归一化多边形，3~32 顶点）；"
+                         "区域外人员不计为入侵")
+                        if presence else "省略则本算法在全图判定；给出则仅区域内命中才告警",
             }
-            if (rule or {}).get("trigger") == "presence":
+            if presence:
                 schema["vacant_frames"] = {
                     "type": "integer", "min": 1,
                     "default": rule.get("vacant_frames", 1),
@@ -266,12 +275,17 @@ class ConfigStore:
         self._validate_camera_fields(payload)
 
         for key in ("name", "device_code", "channel_no", "source_mode", "rtsp_url",
-                    "enabled", "person_conf_threshold"):
+                    "enabled"):
             if key in payload:
-                if key == "person_conf_threshold" and payload[key] is None:
-                    cam.pop(key, None)   # null = 清除相机级覆盖，回退全局阈值
-                else:
-                    cam[key] = payload[key]
+                cam[key] = payload[key]
+        if "conf_threshold" in payload or "person_conf_threshold" in payload:
+            value = (payload["conf_threshold"] if "conf_threshold" in payload
+                     else payload["person_conf_threshold"])
+            cam.pop("person_conf_threshold", None)
+            if value is None:
+                cam.pop("conf_threshold", None)   # null = 恢复默认阈值
+            else:
+                cam["conf_threshold"] = float(value)
 
         # ICC 模式下改了设备/通道但没显式给 URL 时，清掉旧 URL 让后端按模板重拼；
         # 切到直连/转发模式则必须同时提供新的 rtsp_url。
@@ -407,16 +421,17 @@ class ConfigStore:
                 continue
             if not isinstance(payload[key], expected):
                 raise ApiError(400, "INVALID_ARGUMENT", f"{key} 类型不正确")
-        threshold = payload.get("person_conf_threshold")
-        if threshold is not None and (
-            isinstance(threshold, bool)
-            or not isinstance(threshold, (int, float))
-            or not 0.0 <= threshold <= 1.0
-        ):
-            raise ApiError(
-                400, "INVALID_ARGUMENT",
-                "person_conf_threshold 必须是 0~1 的数值",
-            )
+        for key in ("conf_threshold", "person_conf_threshold"):
+            threshold = payload.get(key)
+            if threshold is not None and (
+                isinstance(threshold, bool)
+                or not isinstance(threshold, (int, float))
+                or not 0.0 <= threshold <= 1.0
+            ):
+                raise ApiError(
+                    400, "INVALID_ARGUMENT",
+                    "conf_threshold 必须是 0~1 的数值",
+                )
 
     def _camera_from_payload(self, payload: dict) -> dict:
         camera_id = payload.get("id")
@@ -431,8 +446,11 @@ class ConfigStore:
             "source_mode": payload.get("source_mode"),
             "rtsp_url": payload.get("rtsp_url"),
         }
-        if payload.get("person_conf_threshold") is not None:
-            cam["person_conf_threshold"] = float(payload["person_conf_threshold"])
+        threshold = payload.get("conf_threshold")
+        if threshold is None:
+            threshold = payload.get("person_conf_threshold")
+        if threshold is not None:
+            cam["conf_threshold"] = float(threshold)
         self._normalize_source(cam)
         return cam
 
@@ -619,6 +637,12 @@ class ConfigStore:
                 versions[alg_id] = gie.version
 
         status = status_by_id.get(str(cam.get("id"))) or {}
+        global_conf = (raw.get("model") or {}).get("person_conf_threshold", 0.6)
+        conf_threshold = cam.get("conf_threshold")
+        if conf_threshold is None:
+            conf_threshold = cam.get("person_conf_threshold")
+        if conf_threshold is None:
+            conf_threshold = global_conf
         return {
             "id": cam.get("id"),
             "name": cam.get("name", cam.get("id")),
@@ -626,7 +650,7 @@ class ConfigStore:
             "channel_no": cam.get("channel_no"),
             "source_mode": cam.get("source_mode", "direct"),
             "rtsp_url": mask_rtsp_url(cam.get("rtsp_url")),
-            "person_conf_threshold": cam.get("person_conf_threshold"),
+            "conf_threshold": float(conf_threshold),
             "enabled": bool(cam.get("enabled", True)),
             "algorithms": algorithms,
             "algorithm_count": len(algorithms),

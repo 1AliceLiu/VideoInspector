@@ -103,7 +103,7 @@ cameras:
     source_mode: direct
     rtsp_url: "rtsp://user:pass@camera.example.com:554/stream1"
     enabled: true
-    # person_conf_threshold: 0.7     # 可选：按相机覆盖全局 person 阈值
+    # conf_threshold: 0.7            # 可选：该摄像头独立的 person 置信度阈值（0~1）
     active_rules: ["no_helmet", "no_vest"]
 
   # 示例 2：ICC 设备编码 + 通道号（需要设置 SAFETY_ICC_RTSP_TEMPLATE）

@@ -81,13 +81,17 @@ class PipelineBuilder:
             if rule.trigger not in (TRIGGER_PRESENCE, TRIGGER_VLM)
         }
         self.cameras = [c for c in config.get("cameras") or [] if c.get("enabled", True)]
-        # 相机级 person 阈值覆盖；未配置的相机沿用全局 model.person_conf_threshold。
+        # 相机级 conf_threshold 覆盖；旧配置键 person_conf_threshold 兼容读取，未配置沿用全局默认。
         self.person_conf_by_source = {
-            i: float(cam.get("person_conf_threshold")
-                     if cam.get("person_conf_threshold") is not None
-                     else self.person_conf_threshold)
+            i: self._camera_conf_threshold(cam)
             for i, cam in enumerate(self.cameras)
         }
+
+    def _camera_conf_threshold(self, cam: dict) -> float:
+        value = cam.get("conf_threshold")
+        if value is None:
+            value = cam.get("person_conf_threshold")
+        return float(value) if value is not None else self.person_conf_threshold
 
     # ------------------------------------------------------------------ 构建
     def build(self, logger, health=None) -> dict:
@@ -97,12 +101,13 @@ class PipelineBuilder:
         """
         cfg = self.config
         overrides = {
-            cam["id"]: cam["person_conf_threshold"]
+            cam["id"]: self._camera_conf_threshold(cam)
             for cam in self.cameras
-            if cam.get("person_conf_threshold") is not None
+            if cam.get("conf_threshold") is not None
+            or cam.get("person_conf_threshold") is not None
         }
         if overrides:
-            logger.info("person_conf_threshold 相机级覆盖: {}", overrides)
+            logger.info("conf_threshold 相机级覆盖: {}", overrides)
         num = len(self.cameras)
         out = cfg.get("output")
 

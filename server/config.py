@@ -81,16 +81,17 @@ def validate_config(config: dict, path: Path):
                 errors.append(f"DeepStream 仅支持 RTSP 摄像头: {cam.get('id')} (type={cam.get('type')})")
             if not cam.get("rtsp_url"):
                 errors.append(f"cameras[].rtsp_url 为必填项 (type=rtsp): {cam.get('id')}")
-            cam_person_conf = cam.get("person_conf_threshold")
-            if cam_person_conf is not None and (
-                isinstance(cam_person_conf, bool)
-                or not isinstance(cam_person_conf, (int, float))
-                or not 0.0 <= cam_person_conf <= 1.0
-            ):
-                errors.append(
-                    f"cameras[{cam.get('id')}].person_conf_threshold 必须是 0~1 的置信度阈值，"
-                    f"当前: {cam_person_conf!r}"
-                )
+            for field in ("conf_threshold", "person_conf_threshold"):
+                cam_person_conf = cam.get(field)
+                if cam_person_conf is not None and (
+                    isinstance(cam_person_conf, bool)
+                    or not isinstance(cam_person_conf, (int, float))
+                    or not 0.0 <= cam_person_conf <= 1.0
+                ):
+                    errors.append(
+                        f"cameras[{cam.get('id')}].{field} 必须是 0~1 的置信度阈值，"
+                        f"当前: {cam_person_conf!r}"
+                    )
             active = cam.get("active_rules")
             if active is not None:
                 if not isinstance(active, list) or not active:

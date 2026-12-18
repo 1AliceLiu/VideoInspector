@@ -96,27 +96,41 @@ class ConfigStoreTest(unittest.TestCase):
         self.assertTrue(generated_rules)
         self.assertEqual(generated_rules[0].alert_type, "no_helmet")
 
-    def test_person_conf_threshold_per_camera(self):
+    def test_conf_threshold_per_camera(self):
+        self.assertEqual(self.store.get_camera("c1")["conf_threshold"], 0.6)
         candidate = self.store.create_camera({
             "id": "c2",
             "rtsp_url": "rtsp://u:p@host/s2",
-            "person_conf_threshold": 0.7,
+            "conf_threshold": 0.7,
             "algorithms": [{"id": "no_helmet"}],
         })
         self.store.write_raw(candidate)
-        self.assertEqual(self.store.get_camera("c2")["person_conf_threshold"], 0.7)
+        self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.7)
+        self.assertEqual(candidate["cameras"][1]["conf_threshold"], 0.7)
 
-        candidate = self.store.update_camera("c2", {"person_conf_threshold": 0.72})
+        candidate = self.store.update_camera("c2", {"conf_threshold": 0.72})
         self.store.write_raw(candidate)
-        self.assertEqual(self.store.get_camera("c2")["person_conf_threshold"], 0.72)
+        self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.72)
 
-        candidate = self.store.update_camera("c2", {"person_conf_threshold": None})
+        candidate = self.store.update_camera("c2", {"conf_threshold": None})
         self.store.write_raw(candidate)
-        self.assertIsNone(self.store.get_camera("c2")["person_conf_threshold"])
+        self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.6)
+        self.assertNotIn("conf_threshold", candidate["cameras"][1])
 
         with self.assertRaises(ApiError) as ctx:
-            self.store.update_camera("c2", {"person_conf_threshold": 1.2})
+            self.store.update_camera("c2", {"conf_threshold": 1.2})
         self.assertEqual(ctx.exception.status, 400)
+        self.assertIn("conf_threshold", ctx.exception.message)
+
+    def test_legacy_person_conf_threshold_read_and_write(self):
+        raw = self.store.read()
+        raw["cameras"][0]["person_conf_threshold"] = 0.75
+        self.store.write_raw(raw)
+        self.assertEqual(self.store.get_camera("c1")["conf_threshold"], 0.75)
+        candidate = self.store.update_camera("c1", {"person_conf_threshold": 0.8})
+        self.store.write_raw(candidate)
+        self.assertEqual(self.store.get_camera("c1")["conf_threshold"], 0.8)
+        self.assertNotIn("person_conf_threshold", candidate["cameras"][0])
 
     def test_classifier_threshold_rejected(self):
         with self.assertRaises(ApiError) as ctx:
@@ -136,7 +150,10 @@ class ConfigStoreTest(unittest.TestCase):
         self.assertEqual(items["no_vest"]["kind"], "classifier")
         self.assertIn("profile", items["no_vest"]["params_schema"])
         self.assertTrue(items["intrusion"]["params_schema"]["zones"]["required"])
+        self.assertIn("由接入方定义", items["intrusion"]["params_schema"]["zones"]["note"])
         self.assertIn("vacant_frames", items["intrusion"]["params_schema"])
+        self.assertIn("按摄像头可调", items["no_vest"]["params_schema"]["cooldown_seconds"]["note"])
+        self.assertIn("实际间隔", items["no_vest"]["params_schema"]["cooldown_seconds"]["note"])
 
     def test_zones_normalized_to_contract_shape(self):
         candidate = self.store.set_algorithms("c1", {"algorithms": [
