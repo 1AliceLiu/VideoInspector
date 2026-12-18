@@ -84,44 +84,13 @@ rules:
     attribute_threshold: 0.75
     display_name: smoking
     alert_type: smoking
-  __cam__1817__0ec37ec6__no_helmet:
+  __cam__2628__43e2c7a7__no_helmet:
     gie: helmet
     cooldown_seconds: 60
     min_detection_count: 8
     attribute_threshold: 0.5
     display_name: no_helmet
     alert_type: no_helmet
-  __cam__1817__0ec37ec6__intrusion:
-    gie: person
-    trigger: presence
-    cooldown_seconds: 0
-    min_detection_count: 5
-    vacant_frames: 50
-    attribute_threshold: 0.5
-    alert_type: intrusion
-    zones:
-    - id: z1
-      anchor: feet
-      points:
-      - - 0.004794
-        - 0.002929
-      - - 0.599189
-        - 0.008174
-      - - 0.620575
-        - 0.751536
-      - - 0.669248
-        - 0.838065
-      - - 0.663348
-        - 0.895751
-      - - 0.653761
-        - 0.914106
-      - - 0.657448
-        - 0.99408
-      - - 0.002581
-        - 0.995391
-      - - 0.004794
-        - 0.005551
-    display_name: intrusion
   __cam__1898__582f6c0f__no_helmet:
     gie: helmet
     cooldown_seconds: 60
@@ -141,62 +110,43 @@ rules:
     - id: z1
       anchor: feet
       points:
-      - - 0.298304
-        - 0.379199
-      - - 0.318953
-        - 0.408042
-      - - 0.349189
-        - 0.440819
-      - - 0.337389
-        - 0.562746
-      - - 0.347714
-        - 0.659763
-      - - 0.345501
-        - 0.748914
-      - - 0.32559
-        - 0.784313
-      - - 0.306416
-        - 0.834132
-      - - 0.292404
-        - 0.903618
-      - - 0.282817
-        - 0.979658
-      - - 0.281342
-        - 0.998013
-      - - 0.996681
-        - 0.996702
-      - - 0.998156
-        - 0.411976
-      - - 0.962021
-        - 0.39231
-      - - 0.917773
-        - 0.383133
-      - - 0.881637
-        - 0.375266
-      - - 0.832227
-        - 0.358223
-      - - 0.787979
-        - 0.350356
-      - - 0.737094
-        - 0.337246
-      - - 0.707596
-        - 0.332002
-      - - 0.643437
-        - 0.330691
-      - - 0.549041
-        - 0.325447
-      - - 0.387537
-        - 0.337246
-      - - 0.299779
-        - 0.376577
+      - - 0.0
+        - 0.0
+      - - 1.0
+        - 0.0
+      - - 1.0
+        - 1.0
+      - - 0.0
+        - 1.0
     display_name: intrusion
-  __cam__2628__43e2c7a7__no_helmet:
+  __cam__1817__0ec37ec6__no_helmet:
     gie: helmet
     cooldown_seconds: 60
     min_detection_count: 8
     attribute_threshold: 0.5
     display_name: no_helmet
     alert_type: no_helmet
+  __cam__1817__0ec37ec6__intrusion:
+    gie: person
+    trigger: presence
+    cooldown_seconds: 0
+    min_detection_count: 5
+    vacant_frames: 50
+    attribute_threshold: 0.5
+    alert_type: intrusion
+    zones:
+    - id: z1
+      anchor: feet
+      points:
+      - - 0.0
+        - 0.0
+      - - 1.0
+        - 0.0
+      - - 1.0
+        - 1.0
+      - - 0.0
+        - 1.0
+    display_name: intrusion
 webhook:
   url: http://192.168.1.24:6034/protal/ai-alarm/webhook
   timeout: 10
@@ -537,18 +487,18 @@ api_meta:
     __cam__2635__6ae71ab6__smoking:
       camera_id: '2635'
       algorithm: smoking
-    __cam__1817__0ec37ec6__no_helmet:
-      camera_id: '1817'
+    __cam__2628__43e2c7a7__no_helmet:
+      camera_id: '2628'
       algorithm: no_helmet
-    __cam__1817__0ec37ec6__intrusion:
-      camera_id: '1817'
-      algorithm: intrusion
     __cam__1898__582f6c0f__no_helmet:
       camera_id: '1898'
       algorithm: no_helmet
     __cam__1898__582f6c0f__intrusion:
       camera_id: '1898'
       algorithm: intrusion
-    __cam__2628__43e2c7a7__no_helmet:
-      camera_id: '2628'
+    __cam__1817__0ec37ec6__no_helmet:
+      camera_id: '1817'
       algorithm: no_helmet
+    __cam__1817__0ec37ec6__intrusion:
+      camera_id: '1817'
+      algorithm: intrusion
