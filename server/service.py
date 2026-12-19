@@ -37,10 +37,13 @@ def serve(config: dict, deploy_root: Path) -> None:
     builder = PipelineBuilder(config, deploy_root)
     health = SourceHealthMonitor(builder.cameras,
                                  (config.get("source") or {}).get("health"))
+    runtime_dir = os.environ.get("SAFETY_RUNTIME_DIR")
+    if runtime_dir:
+        from server.pipeline.telemetry import PipelineTelemetry
+        health.telemetry = PipelineTelemetry(len(builder.cameras))
     runtime = builder.build(logger, health=health)
     health.start()
 
-    runtime_dir = os.environ.get("SAFETY_RUNTIME_DIR")
     revision = 0
     status_writer = None
     ready_path = None
@@ -89,6 +92,7 @@ def serve(config: dict, deploy_root: Path) -> None:
                 except Exception:
                     data = {}
                 data["pipeline"] = "stopped"
+                data.pop("pipeline_metrics", None)
                 data["config_revision"] = revision
                 data["updated_at"] = now_iso()
                 for cam in data.get("cameras") or []:

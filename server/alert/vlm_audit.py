@@ -3,7 +3,7 @@
 节奏（2026-10-30 定稿）：
   每 audit_cycle_s（默认 2s）收各路 manager.last_low_objects（0.25~业务门）→
   排除与 ≥0.6 框重叠 → IoU+TTL 去重（同位置 audit_dedup_ttl_s=60s 内只审一次）→
-  新框进线程池（默认 8 并发，目标 1 秒内消化当轮）→ 每人 3 问：
+  新框进线程池（默认 8 并发，目标 1 秒内消化当轮）→ 仅询问该路启用的穿戴规则：
     全图+红框"是真人吗" → 头肩"戴帽吗" → 躯干"穿衣吗"，违规=真人∧未穿戴。
 命中只记 vlm-audit 日志 + 落盘证据图（temp2/vlm-audit），**不推告警**。
 
@@ -59,19 +59,20 @@ def select_candidates(lows, highs, recent, now, ttl, limit=6):
     return out
 
 
-def review_person(url, model, frame, bbox, timeout=2.0):
-    """1 人 3 问（简单极性，违规在代码侧判定）。返回 (person, helmet, vest, violated, jpegs, ms)。"""
+def review_person(url, model, frame, bbox, timeout=2.0, rules=("no_helmet", "no_vest")):
+    """按启用的穿戴规则提问（简单极性，违规在代码侧判定）。返回 (person, helmet, vest, violated, jpegs, ms)。"""
     t0 = time.monotonic()
     person_jpeg = vlm_review.redbox_view(frame, bbox)
     person = vlm_review.ask(url, model, person_jpeg, vlm_review.PERSON_PROMPT, timeout)
     helmet = vest = None
     head_jpeg = torso_jpeg = None
     violated = []
-    if person == "yes":
+    if person == "yes" and "no_helmet" in rules:
         head_jpeg = vlm_review.simplejpeg_encode(vlm_review.head_crop(frame, bbox))
         helmet = vlm_review.ask(url, model, head_jpeg, vlm_review.HEAD_PROMPT, timeout)
         if helmet == "no":
             violated.append("no_helmet")
+    if person == "yes" and "no_vest" in rules:
         torso_jpeg = vlm_review.simplejpeg_encode(vlm_review.torso_crop(frame, bbox))
         vest = vlm_review.ask(url, model, torso_jpeg, vlm_review.TORSO_PROMPT, timeout)
         if vest == "no":
@@ -80,8 +81,13 @@ def review_person(url, model, frame, bbox, timeout=2.0):
     return person, helmet, vest, violated, jpegs, round((time.monotonic() - t0) * 1000)
 
 
-def start(frame_cache, managers: dict, vlm: dict):
+def start(frame_cache, managers: dict, vlm: dict, audit_rules: dict | None = None):
     """managers: {source_id: AlertManager}（取 .last_low_objects 作候选）。"""
+    if audit_rules is None:
+        audit_rules = {sid: {"no_helmet", "no_vest"} for sid in managers}
+    managers = {sid: mgr for sid, mgr in managers.items() if audit_rules.get(sid)}
+    if not managers:
+        return
     cycle = float(vlm.get("audit_cycle_s", 2))
     ttl = float(vlm.get("audit_dedup_ttl_s", 60))
     workers = int(vlm.get("audit_workers", 8))
@@ -104,7 +110,7 @@ def start(frame_cache, managers: dict, vlm: dict):
             if frame is None:
                 return
             person, helmet, vest, violated, jpegs, ms = review_person(
-                url, model, frame, bbox, timeout)
+                url, model, frame, bbox, timeout, audit_rules[sid])
             if not violated:
                 return
             if dump_dir:

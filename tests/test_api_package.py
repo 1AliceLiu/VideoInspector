@@ -230,10 +230,29 @@ class ApiTest(unittest.TestCase):
         status, health = self._request("GET", "/healthz")
         self.assertEqual(status, 200)
         self.assertEqual(health["max_cameras_per_node"], 40)
+        self.assertEqual(health["pipeline"], "unknown")
         self.assertEqual(self._request("GET", "/v1/cameras")[0], 401)
         status, cameras = self._request("GET", "/v1/cameras", key="test-key")
         self.assertEqual(status, 200)
         self.assertEqual(cameras["max_cameras_per_node"], 40)
+
+    def test_stale_single_node_status_is_not_running(self):
+        runtime = self.base / "runtime"
+        runtime.mkdir(parents=True, exist_ok=True)
+        (runtime / "status.json").write_text(json.dumps({
+            "pipeline": "running", "updated_at": "2020-01-01T00:00:00Z",
+            "cameras": [{"id": "c1", "online": True, "fps": 12.5,
+                         "last_frame_age_seconds": 0.1}],
+        }), encoding="utf-8")
+        status, health = self._request("GET", "/healthz")
+        self.assertEqual(status, 200)
+        self.assertEqual(health["pipeline"], "stale")
+        status, cameras = self._request("GET", "/v1/cameras", key="test-key")
+        self.assertEqual(status, 200)
+        camera = next(item for item in cameras["items"] if item["id"] == "c1")
+        self.assertFalse(camera["status"]["online"])
+        self.assertEqual(camera["status"]["fps"], 0)
+        self.assertIsNone(camera["status"]["last_frame_age_seconds"])
 
     def test_create_camera_returns_operation(self):
         status, payload = self._request("POST", "/v1/cameras", {

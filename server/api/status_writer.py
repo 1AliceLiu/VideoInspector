@@ -83,8 +83,10 @@ class StatusWriter:
                     "last_alert_type": getattr(manager, "last_alert_type", None),
                 })
             previous_at = now
+            telemetry = getattr(self.health, "telemetry", None)
             atomic_write_json(self.path, {
                 "pipeline": "running",
+                "pipeline_metrics": telemetry.drain() if telemetry is not None else None,
                 "config_revision": self.config_revision,
                 "started_at": self._started_at,
                 "updated_at": now_iso(),

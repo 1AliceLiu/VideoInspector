@@ -80,12 +80,15 @@ class MultiNodeApiTest(unittest.TestCase):
         (self.runtime_a / "status.json").parent.mkdir(parents=True, exist_ok=True)
         (self.runtime_b / "status.json").parent.mkdir(parents=True, exist_ok=True)
         (self.runtime_a / "status.json").write_text(json.dumps({
-            "pipeline": "running", "config_revision": 3,
-            "cameras": [{"id": "1195", "online": True}],
+            "pipeline": "running", "config_revision": 3, "updated_at": now_iso(),
+            "cameras": [{"id": "1195", "online": True, "fps": 12.5,
+                         "last_frame_age_seconds": 0.2,
+                         "last_alert_at": "2026-12-19T01:02:03Z"}],
         }), encoding="utf-8")
         (self.runtime_b / "status.json").write_text(json.dumps({
-            "pipeline": "running", "config_revision": 4,
-            "cameras": [{"id": "720", "online": True}],
+            "pipeline": "running", "config_revision": 4, "updated_at": now_iso(),
+            "cameras": [{"id": "720", "online": True, "fps": 12.5,
+                         "last_frame_age_seconds": 0.2}],
         }), encoding="utf-8")
 
         self.registry = NodeRegistry.from_paths({
@@ -185,6 +188,40 @@ class MultiNodeApiTest(unittest.TestCase):
 
     def test_auth_required(self):
         self.assertEqual(self._request("GET", "/v1/cameras")[0], 401)
+
+    def test_stale_status_marks_node_stale_and_camera_offline(self):
+        (self.runtime_a / "status.json").write_text(json.dumps({
+            "pipeline": "running", "config_revision": 3,
+            "updated_at": "2020-01-01T00:00:00Z",
+            "cameras": [{"id": "1195", "online": True, "fps": 12.5,
+                         "last_frame_age_seconds": 0.2,
+                         "last_alert_at": "2026-12-19T01:02:03Z"}],
+        }), encoding="utf-8")
+        status, health = self._request("GET", "/healthz")
+        self.assertEqual(status, 200)
+        self.assertEqual(health["pipeline"], "degraded")
+        self.assertEqual(health["nodes"]["a"]["pipeline"], "stale")
+        self.assertEqual(health["nodes"]["b"]["pipeline"], "running")
+        status, camera = self._request("GET", "/v1/cameras/1195", key="test-key")
+        self.assertEqual(status, 200)
+        self.assertFalse(camera["status"]["online"])
+        self.assertEqual(camera["status"]["fps"], 0)
+        self.assertIsNone(camera["status"]["last_frame_age_seconds"])
+        self.assertEqual(camera["status"]["last_alert_at"], "2026-12-19T01:02:03Z")
+
+    def test_missing_updated_at_is_stale(self):
+        (self.runtime_a / "status.json").write_text(json.dumps({
+            "pipeline": "running", "config_revision": 3,
+            "cameras": [{"id": "1195", "online": True, "fps": 12.5}],
+        }), encoding="utf-8")
+        status, health = self._request("GET", "/healthz")
+        self.assertEqual(status, 200)
+        self.assertEqual(health["nodes"]["a"]["pipeline"], "stale")
+        self.assertEqual(health["pipeline"], "degraded")
+        status, camera = self._request("GET", "/v1/cameras/1195", key="test-key")
+        self.assertEqual(status, 200)
+        self.assertFalse(camera["status"]["online"])
+        self.assertEqual(camera["status"]["fps"], 0)
 
     def test_append_routes_to_a(self):
         status, payload = self._request(

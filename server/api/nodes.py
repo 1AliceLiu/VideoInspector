@@ -8,6 +8,7 @@ from pathlib import Path
 
 from server.api.config_store import ConfigStore
 from server.api.errors import ApiError
+from server.api.status import camera_status_map, pipeline_state, read_status, status_fresh
 
 DEFAULT_MAX_CAMERAS_PER_NODE = 40
 
@@ -76,9 +77,9 @@ class NodeRegistry:
         status: dict[str, dict] = {}
         sources: dict[str, str] = {}
         for name, node in self.nodes.items():
-            data = _read_json(node.status_path)
-            for cam in data.get("cameras") or []:
-                camera_id = str(cam.get("id"))
+            data = read_status(node.status_path)
+            cameras = camera_status_map(data, status_fresh(data))
+            for camera_id, cam in cameras.items():
                 if camera_id in status:
                     raise ApiError(
                         500, "DUPLICATE_CAMERA",
@@ -230,9 +231,10 @@ class NodeRegistry:
     def health(self) -> dict[str, dict]:
         result = {}
         for name, node in self.nodes.items():
-            status = _read_json(node.status_path)
+            status = read_status(node.status_path)
+            fresh = status_fresh(status)
             result[name] = {
-                "pipeline": status.get("pipeline", "unknown"),
+                "pipeline": pipeline_state(status, fresh),
                 "config_revision": node.store.revision(),
             }
         return result

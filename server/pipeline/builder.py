@@ -108,14 +108,22 @@ class PipelineBuilder:
         }
         if overrides:
             logger.info("conf_threshold 相机级覆盖: {}", overrides)
-        num = len(self.cameras)
+        active = self._active_rules_by_source()
         out = cfg.get("output")
 
         p = Pipeline("safety-detector")
-        self._add_sources(p, logger)
-        last_infer = self._add_inference_chain(p)
+        self._telemetry = getattr(health, "telemetry", None)
         frame_cache = FrameCache()
-        rtsp_mounts = self._add_output_branches(p, out, frame_cache, logger)
+        rtsp_mounts = {}
+        branches = []
+        supported = _supported_nvurisrcbin_props(logger)
+        for index, (models, ids) in enumerate(self._inference_groups(active).items()):
+            prefix = f"g{index}-" if index else ""
+            logger.info("inference group={} sources={} models={}", index, ids, sorted(models))
+            self._add_sources(p, logger, prefix, ids, supported)
+            last = self._add_inference_chain(p, prefix, models, len(ids))
+            branches.append((prefix, last, tuple(ids)))
+            rtsp_mounts.update(self._add_output_branches(p, out, frame_cache, logger, prefix, ids))
 
         executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="webhook")
         self.alert_managers = self._build_alert_managers(cfg, executor, logger, frame_cache)
@@ -124,15 +132,21 @@ class PipelineBuilder:
             from server.alert import vlm_harness
             harness_sampler = vlm_harness.start(
                 frame_cache, self.alert_managers, self.rules,
-                self._active_rules_by_source(), cfg,
+                active, cfg,
                 executor=executor, mux_width=MUX_WIDTH, mux_height=MUX_HEIGHT,
             )
         vlm_cfg = cfg.get("vlm") or {}
         if vlm_cfg.get("enabled") and vlm_cfg.get("audit"):
             from server.alert import vlm_audit   # 空闲期 GPU 巡检，默认关闭
-            vlm_audit.start(frame_cache, self.alert_managers, vlm_cfg)
-            logger.info("vlm-audit 巡检已启用 interval={}s cameras={}",
-                        vlm_cfg.get("audit_interval_s", 90), len(self.alert_managers))
+            generated = (cfg.get("api_meta") or {}).get("generated_rules") or {}
+            audit_rules = {
+                i: {(generated.get(name) or {}).get("algorithm", name) for name in names}
+                & {"no_helmet", "no_vest"}
+                for i, names in active.items()
+            }
+            vlm_audit.start(frame_cache, self.alert_managers, vlm_cfg, audit_rules)
+            logger.info("vlm-audit 巡检周期={}s cameras={}",
+                        vlm_cfg.get("audit_cycle_s", 2), sum(map(bool, audit_rules.values())))
 
         # 区域标定期排障日志：仅当「本部署真的配了区域」且显式开了 log.out_of_zone
         # 才逐帧记录「违规成立但在区域外被淘汰」——现场用来区分「模型没检出」与
@@ -143,21 +157,22 @@ class PipelineBuilder:
         if out_of_zone:
             logger.info("log.out_of_zone=true：区域外淘汰的违规将以 DEBUG 记录（仅标定期开）")
 
-        p.attach(last_infer, Probe("safety-probe", SafetyProbe(
-            self.alert_managers,
-            executor=executor,
-            frame_cache=frame_cache,
-            gies=self.gies, rules=self.rules,
-            person_uid=self.person_uid,
-            person_conf_threshold=self.person_conf_threshold,
-            person_conf_by_source=self.person_conf_by_source,
-            active_rules_by_source=self._active_rules_by_source(),
-            health=health,
-            mux_width=MUX_WIDTH, mux_height=MUX_HEIGHT,
-            log_out_of_zone=out_of_zone,
-            harness_sampler=harness_sampler,
-        )))
-        p.attach(last_infer, "measure_fps_probe", name="fps-probe")
+        for prefix, last, ids in branches:
+            p.attach(last, Probe(prefix + "safety-probe", SafetyProbe(
+                self.alert_managers,
+                executor=executor,
+                frame_cache=frame_cache,
+                gies=self.gies, rules=self.rules,
+                person_uid=self.person_uid,
+                person_conf_threshold=self.person_conf_threshold,
+                person_conf_by_source=self.person_conf_by_source,
+                active_rules_by_source=active, source_ids=ids,
+                health=health,
+                mux_width=MUX_WIDTH, mux_height=MUX_HEIGHT,
+                log_out_of_zone=out_of_zone,
+                harness_sampler=harness_sampler,
+            )))
+            p.attach(last, "measure_fps_probe", name=prefix + "fps-probe")
 
         rtsp_server = None
         if rtsp_mounts:
@@ -180,7 +195,26 @@ class PipelineBuilder:
         }
 
     # ------------------------------------------------------------------ 源
-    def _add_sources(self, p: Pipeline, logger) -> None:
+    def _inference_groups(self, active):
+        """同一模型集合共享批次。组内顺序同时决定 mux 输入和 demux 输出的 pad 序号。"""
+        anchor = next(spec.name for spec in self.gies.values() if spec.uid == self.person_uid)
+        groups = {}
+        for i, names in active.items():
+            models = {anchor}
+            for name in names:
+                rule = self.rules[name]
+                if rule.trigger != TRIGGER_VLM:
+                    models.add(rule.gie)
+                    if self.gies[rule.gie].attach:
+                        models.add(self.gies[rule.gie].attach)
+            groups.setdefault(frozenset(models), []).append(i)
+        return groups
+
+    def _add_sources(self, p: Pipeline, logger, prefix="", ids=None, supported=None) -> None:
+        if ids is None:
+            ids = range(len(self.cameras))
+            supported = _supported_nvurisrcbin_props(logger)
+        mux = prefix + "mux"
         rc = _reconnect_settings(self.config)
         src_cfg = self.config.get("source") or {}
         rtsp_protocol = int(src_cfg.get("rtsp_protocol", 4))
@@ -197,8 +231,6 @@ class PipelineBuilder:
         if drop_interval > 1:
             logger.info("source.drop_frame_interval={}（每 {} 帧放行 1 帧）", drop_interval, drop_interval)
 
-        # DS 版本属性差异探测：如 rtsp-reconnect-timeout 在 DS9.0 已被移除
-        supported = _supported_nvurisrcbin_props(logger)
 
         def src_props(props: dict) -> dict:
             if supported is None:
@@ -208,14 +240,15 @@ class PipelineBuilder:
                 logger.warning("nvurisrcbin 不支持属性 {} (DS 版本差异)，已跳过", k)
             return {k: v for k, v in props.items() if k not in dropped}
 
-        p.add("nvstreammux", "mux", {
-            "batch-size": len(self.cameras),
+        p.add("nvstreammux", mux, {
+            "batch-size": len(ids),
             "width": MUX_WIDTH,
             "height": MUX_HEIGHT,
             "batched-push-timeout": 33000,
             "live-source": 1,
         })
-        for i, cam in enumerate(self.cameras):
+        for i in ids:
+            cam = self.cameras[i]
             # 内置重连参数（有限次数；耗尽后由看门狗触发监督循环整体重建）。
             # init-rtsp-reconnect-interval 是 DS9.x 的已知回归坑: 发生错误后活跃
             # 重连间隔会切换到该值，默认 0 = 禁用重连监控，必须显式设置
@@ -231,25 +264,32 @@ class PipelineBuilder:
                 "latency": int(rc["latency"]),
                 **({"drop-on-latency": False} if preserve_bitstream else {}),
             }))
+            upstream = f"src{i}"
+            if getattr(self, "_telemetry", None) is not None:
+                from server.pipeline.telemetry import attach_input
+                upstream = attach_input(p, upstream, i, self._telemetry)
             if preserve_bitstream:
                 # Keep compressed RTP intact. Shed load only after decoding,
                 # where dropping a complete raw frame cannot damage H.264/H.265 references.
                 qname = f"decoded-q{i}"
                 p.add("queue", qname, {"max-size-buffers": 2, "max-size-bytes": 0,
                                       "max-size-time": 0, "leaky": 2})
-                p.link(f"src{i}", qname)
-                p.link((qname, "mux"), ("", "sink_%u"))
+                p.link(upstream, qname)
+                p.link((qname, mux), ("", "sink_%u"))
             else:
-                p.link((f"src{i}", "mux"), ("", "sink_%u"))
+                p.link((upstream, mux), ("", "sink_%u"))
 
     # ------------------------------------------------------------------ 推理链
-    def _add_inference_chain(self, p: Pipeline) -> str:
+    def _add_inference_chain(self, p: Pipeline, prefix, models, batch_size) -> str:
         # 顺序：锚点 detector 最先 → 其余整帧 detector → 二级模型（§3.5 约束）
         ordered = [s for s in self.gies.values() if s.kind == KIND_DETECTOR and not s.is_secondary]
         ordered += [s for s in self.gies.values() if s.is_secondary]
 
-        prev, last_infer = "mux", None
+        prev, last_infer = prefix + "mux", None
         for spec in ordered:
+            if spec.name not in models:
+                continue
+            name = prefix + spec.name
             ini = anchor_ini_config(
                 Path(_resolve(self.deploy_root, spec.config_path())),
                 base=self.deploy_root,
@@ -257,32 +297,33 @@ class PipelineBuilder:
                     self.gie_thresholds.get(spec.name) if spec.kind == KIND_CLASSIFIER else None
                 ),
             )
-            p.add("nvinfer", spec.name, {"config-file-path": ini, "batch-size": len(self.cameras)})
-            p.link(prev, spec.name)
-            last_infer = spec.name
-            qname = f"q-{spec.name}"
+            p.add("nvinfer", name, {"config-file-path": ini, "batch-size": batch_size})
+            p.link(prev, name)
+            last_infer = name
+            qname = f"q-{name}"
             p.add("queue", qname, {"max-size-buffers": 4})
-            p.link(spec.name, qname)
+            p.link(name, qname)
             prev = qname
 
-        p.add("nvstreamdemux", "demux")
-        p.link(prev, "demux")
+        p.add("nvstreamdemux", prefix + "demux")
+        p.link(prev, prefix + "demux")
         return last_infer
 
     # ------------------------------------------------------------------ 输出分支
-    def _add_output_branches(self, p: Pipeline, out, frame_cache: FrameCache, logger) -> dict[str, str]:
+    def _add_output_branches(self, p: Pipeline, out, frame_cache: FrameCache, logger,
+                             prefix, ids) -> dict[str, str]:
         codec = (out or {}).get("codec", "h264")
         enc_factory = "nvv4l2h265enc" if codec == "h265" else "nvv4l2h264enc"
         parser_factory = "h265parse" if codec == "h265" else "h264parse"
 
         rtsp_mounts: dict[str, str] = {}
-        for i in range(len(self.cameras)):
+        for i in ids:
             # 证据支路直接接在 demux 之后，采集**未经 OSD 的原始帧**；违规框/标签由
             # AlertManager 在 JPEG 编码前用 ObjectMeta.bbox 自行补画。证据与预览彻底
             # 解耦：既不受 nvdsosd 帧缓存滞后影响（保证告警图必有框），preview 关闭时
             # 也无需 nvdsosd，省掉每路 GPU OSD 光栅化。
             tee = add_evidence_capture(p, frame_cache, source_id=i, gpu_id=0, suffix=str(i))
-            p.link(("demux", tee), ("src_%u", ""))
+            p.link((prefix + "demux", tee), ("src_%u", ""))
 
             if not out:
                 continue
@@ -323,7 +364,7 @@ class PipelineBuilder:
         generated = set(
             ((self.config.get("api_meta") or {}).get("generated_rules") or {}).keys()
         )
-        defaults = [name for name in self.rules if name not in generated]
+        defaults = [name for name in self.rules if name not in generated and not name.startswith("__cam__")]
         return {
             i: set(cam.get("active_rules") or defaults)
             for i, cam in enumerate(self.cameras)

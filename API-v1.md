@@ -339,6 +339,8 @@
 
 `last_alert_at` 持久化到状态文件，服务重启后不丢（只在告警触发时写入，不影响检测热路径）。
 
+状态过期：检测进程约每 5 秒刷新 `runtime/status.json`。若文件超过 20 秒未更新、缺少有效 `updated_at` 或管线非 `running`，API 保留现有字段但返回离线值：该节点 `/healthz` 的 `pipeline` 为 `stale`（顶层为 `degraded`），所属摄像头 `status.online=false`、`status.fps=0`、`status.last_frame_age_seconds=null`，`status.last_alert_at` 保留最后已知值。
+
 ## 4. 摄像头列表
 
 ### `GET /v1/cameras`

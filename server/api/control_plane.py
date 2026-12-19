@@ -29,16 +29,14 @@ from server.api.config_store import ConfigStore
 from server.api.errors import ApiError
 from server.api.nodes import DEFAULT_MAX_CAMERAS_PER_NODE, NodeRegistry
 from server.api.operations import ApplyWorker, OperationStore
+from server.api.status import camera_status_map, pipeline_state, read_status, status_fresh
 from server.api.util import now_iso
 
 MAX_BODY = 2 * 1024 * 1024
 
 
 def _read_status(path: Path) -> dict:
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return {}
+    return read_status(path)
 
 
 class ControlPlaneServer(ThreadingHTTPServer):
@@ -190,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         status = _read_status(self.server.status_path)
         self._json(200, {
             "status": "ok",
-            "pipeline": status.get("pipeline", "unknown"),
+            "pipeline": pipeline_state(status),
             "config_revision": self.server.store.revision(),
             "max_cameras_per_node": self.server.max_cameras_per_node,
         })
@@ -367,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.registry is not None:
             return self.server.registry.status_by_id()
         status = _read_status(self.server.status_path)
-        return {str(cam.get("id")): cam for cam in status.get("cameras") or []}
+        return camera_status_map(status)
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)

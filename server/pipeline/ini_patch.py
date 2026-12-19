@@ -46,6 +46,8 @@ def anchor_ini_config(src: Path, base: Path, classifier_threshold: float | None 
             + "\n  ".join(missing)
         )
 
-    out = _patched_dir / src.name
-    out.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
-    return str(out)
+    # 不同模型共用 pgie_config.txt / sgie_config.txt 文件名，不能覆盖其他分支的配置。
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=_patched_dir,
+                                     suffix="-" + src.name, delete=False) as out:
+        out.write("\n".join(out_lines) + "\n")
+        return out.name

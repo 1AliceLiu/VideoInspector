@@ -11,11 +11,7 @@ AlertManager 在编码前自画，与此处 OSD 策略无关（见 pipeline/fram
     person     → 应用控制：违规 = 红框 + 违规标签；合规 / 低置信度 = 隐藏
     非 person  → 一律无条件隐藏（无论其规则本路是否激活）
 
-注意：所有 GIE 对每一路都会推理，`active_rules` 只决定「本路判定/告警哪些规则」，并不
-决定「哪些模型不推理」。若按 active_rules 决定隐藏哪些 detector，未激活规则的 detector
-对象会保留 nvinfer 默认 OSD（border_width=3 + obj_label），在 nvdsosd 上泄漏出框
-（如 smoking-only 路泄漏 helmet 框）。因此「是否参与推理」与「是否允许上屏」必须彻底
-解耦：非 person 无条件隐藏。
+按 active_rules 在建管线时选择推理链。多个规则可共享模型，仍须独立过滤规则并隐藏非 person 框。
 
 nvdsosd 默认会把每个对象按默认色画出来，因此**不画 = 显式隐藏**
 （rect_params.border_width=0 + 清空 text_params.display_text——nvosd 对未设置 text 的
@@ -112,8 +108,10 @@ class SafetyProbe(BatchMetadataOperator):
                  mux_width: int = 1920,
                  mux_height: int = 1080,
                  log_out_of_zone: bool = False,
-                 harness_sampler=None):
+                 harness_sampler=None,
+                 source_ids: tuple[int, ...] | None = None):
         super().__init__()
+        self._source_ids = source_ids  # 组内 mux pad → 全局摄像头序号
         self._managers = alert_managers
         self._executor = executor
         self._frame_cache = frame_cache
@@ -170,9 +168,15 @@ class SafetyProbe(BatchMetadataOperator):
                                 "（标定后即生效）", rule_name)
 
     def handle_metadata(self, batch_meta):
+        telemetry = getattr(self._health, "telemetry", None)
         health_record = self._health.record if self._health is not None else None
         for frame_meta in batch_meta.frame_items:
             source_id = frame_meta.source_id
+            if self._source_ids is not None:
+                if not 0 <= source_id < len(self._source_ids):
+                    logger.error("无效组内 source_id={}，跳过该帧", source_id)
+                    continue
+                source_id = self._source_ids[source_id]
             if health_record is not None:
                 health_record(source_id)
             active = self._active_rules_by_source.get(source_id, self._all_rules)
@@ -327,6 +331,8 @@ class SafetyProbe(BatchMetadataOperator):
                         source_id, getattr(frame_meta, "frame_number", -1), objects)
             elif objects:
                 logger.debug("source_id={} 无对应 AlertManager，跳过告警判定", source_id)
+            if telemetry is not None:
+                telemetry.finish(source_id, getattr(frame_meta, "buffer_pts", None))
 
     # ------------------------------------------------------------------
     # 静态工具

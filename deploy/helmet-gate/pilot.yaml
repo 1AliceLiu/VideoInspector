@@ -1,0 +1,11 @@
+services:
+  detector-a:
+    environment:
+      VI_HELMET_GATE: "1"
+    volumes:
+      - type: bind
+        source: ../temp/helmet-gate-20261219/libnvdsgst_infer.so
+        target: /opt/nvidia/deepstream/deepstream-9.0/lib/gst-plugins/libnvdsgst_infer.so
+        read_only: true
+        bind:
+          create_host_path: false
