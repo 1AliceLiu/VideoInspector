@@ -16,11 +16,12 @@ import threading
 import time
 import urllib.request
 from collections import deque
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+HK_TZ = timezone(timedelta(hours=8))
 HEALTH_RE = re.compile(r"health src=\d+ camera=(\S+) frames=(\d+) last_frame=(\S+)")
 HARNESS_OK_RE = re.compile(
     r"harness-vlm camera=(?P<cam>.+?) frame=(?P<frame>\d+) p(?P<pidx>\d+) "
@@ -137,8 +138,10 @@ class Monitor:
         self.latest_ds: dict | None = None
         self.latest_person: dict | None = None
         self.latest_harness: dict | None = None
-        self.out_path = Path(args.out)
-        self.out_path.parent.mkdir(parents=True, exist_ok=True)
+        # 日志按香港日期归档到 logs/YYYY-MM-DD/...；默认 --out 含 {date} 占位符，跨日自动切换。
+        self.out_pattern = str(args.out)
+        if "{date}" not in self.out_pattern:
+            Path(self.out_pattern).parent.mkdir(parents=True, exist_ok=True)
         self._stop = threading.Event()
 
     # ------------------------------------------------------------ log parsing
@@ -389,9 +392,15 @@ class Monitor:
                 self._append_out({"type": "monitor_error", "at": iso(now), "error": repr(exc)})
             self._stop.wait(1.0)
 
+    def _out_path(self) -> Path:
+        date = datetime.now(HK_TZ).strftime("%Y-%m-%d")
+        return Path(self.out_pattern.replace("{date}", date))
+
     def _append_out(self, rec: dict):
         try:
-            with self.out_path.open("a", encoding="utf-8") as fp:
+            path = self._out_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as fp:
                 fp.write(json.dumps(rec, ensure_ascii=False) + "\n")
         except OSError:
             pass
@@ -610,7 +619,7 @@ def main():
     ap.add_argument("--vlm-url", default="http://127.0.0.1:8013/v1/models")
     ap.add_argument("--deepstream-interval", type=float, default=60.0)
     ap.add_argument("--event-interval", type=float, default=10.0)
-    ap.add_argument("--out", default=str(ROOT / "logs/harness-monitor/results.jsonl"))
+    ap.add_argument("--out", default=str(ROOT / "logs" / "{date}" / "harness-monitor" / "results.jsonl"))
     ap.add_argument("--initial-tail-bytes", type=int, default=4 * 1024 * 1024)
     args = ap.parse_args()
 

@@ -25,7 +25,7 @@
 ## 修复（已部署）
 - `server/alert/manager.py`：`AlertManager.handle` 跳过 `TRIGGER_VLM` 规则，VLM 规则只由 `handle_vlm_frame` 驱动。
 - `tests/test_vlm_harness.py`：新增回归测试 `test_normal_pipeline_frames_do_not_decay_vlm_hits`（普通帧穿插 3 次 VLM 命中，第 3 次触发 Webhook）。
-- 证据：`logs/CHG-20261217-fix-vlm-frame-decay/`（code.patch、unit-tests.log、events.jsonl）。
+- 证据：`logs/2026-12-17/CHG-20261217-fix-vlm-frame-decay/`（code.patch、unit-tests.log、events.jsonl）。
 
 ## 验证
 - 生产容器临时副本 `/tmp/vi-check`（未修改 `/app`）内定向测试 10/10 通过；全量 `unittest discover` 112/112 通过。

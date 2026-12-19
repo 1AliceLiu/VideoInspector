@@ -147,6 +147,76 @@ rules:
       - - 0.0
         - 1.0
     display_name: intrusion
+  __cam__1731__78520f07__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__1731__78520f07__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__1825__74c8aab1__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2644__5d17fd19__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2644__5d17fd19__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2666__d2a8a1bd__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2668__36b0ec25__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2741__8dcdc700__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__1814__d42f809c__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__1815__0a3f49ae__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
 webhook:
   url: http://192.168.1.24:6034/protal/ai-alarm/webhook
   timeout: 10
@@ -211,17 +281,14 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1001816
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
-  - smoking
+  - __cam__1731__78520f07__no_helmet
+  - __cam__1731__78520f07__smoking
 - id: '1825'
   name: ZoneC_Outdoor_002(1825)
   rtsp_url: rtsp://118.140.234.166:8554/dahua1825
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
-  - smoking
+  - __cam__1825__74c8aab1__no_helmet
 - id: '1918'
   name: Cam 4 - Portion 14 柏力 Carpark (1918)
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002660
@@ -268,23 +335,20 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003179
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
-  - smoking
+  - __cam__2644__5d17fd19__no_helmet
+  - __cam__2644__5d17fd19__smoking
 - id: '2666'
   name: AI Camera2666
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003156
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
+  - __cam__2666__d2a8a1bd__no_helmet
 - id: '2668'
   name: AI Camera2668
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003158
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
+  - __cam__2668__36b0ec25__no_helmet
 - id: '2674'
   name: AI Camera2674
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003184
@@ -304,8 +368,7 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003234
   enabled: true
   active_rules:
-  - no_helmet
-  - no_vest
+  - __cam__2741__8dcdc700__no_helmet
 - id: '353'
   name: AI Camera353
   rtsp_url: rtsp://118.140.234.166:8554/dahua353
@@ -335,7 +398,7 @@ cameras:
 - id: '891'
   name: Mobile Camera 0891
   rtsp_url: rtsp://123.136.1.10:8554/dahua/13402
-  enabled: true
+  enabled: false
   active_rules:
   - smoking
   source_mode: direct
@@ -387,9 +450,10 @@ cameras:
   enabled: true
   active_rules:
   - no_helmet
+  source_mode: direct
 - id: '2662'
   name: AI Camera2662
-  enabled: true
+  enabled: false
   device_code: null
   channel_no: null
   source_mode: direct
@@ -398,7 +462,7 @@ cameras:
   - no_helmet
 - id: '2664'
   name: AI Camera2664
-  enabled: true
+  enabled: false
   device_code: null
   channel_no: null
   source_mode: direct
@@ -407,7 +471,7 @@ cameras:
   - no_helmet
 - id: '2720'
   name: AI Camera2720
-  enabled: true
+  enabled: false
   device_code: null
   channel_no: null
   source_mode: direct
@@ -443,7 +507,7 @@ cameras:
   source_mode: direct
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002041
   active_rules:
-  - no_helmet
+  - __cam__1814__d42f809c__no_helmet
 - id: '1815'
   name: AI Camera1815
   enabled: true
@@ -452,7 +516,7 @@ cameras:
   source_mode: direct
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002042
   active_rules:
-  - no_helmet
+  - __cam__1815__0a3f49ae__no_helmet
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
@@ -502,3 +566,33 @@ api_meta:
     __cam__1817__0ec37ec6__intrusion:
       camera_id: '1817'
       algorithm: intrusion
+    __cam__1731__78520f07__no_helmet:
+      camera_id: '1731'
+      algorithm: no_helmet
+    __cam__1731__78520f07__smoking:
+      camera_id: '1731'
+      algorithm: smoking
+    __cam__1825__74c8aab1__no_helmet:
+      camera_id: '1825'
+      algorithm: no_helmet
+    __cam__2644__5d17fd19__no_helmet:
+      camera_id: '2644'
+      algorithm: no_helmet
+    __cam__2644__5d17fd19__smoking:
+      camera_id: '2644'
+      algorithm: smoking
+    __cam__2666__d2a8a1bd__no_helmet:
+      camera_id: '2666'
+      algorithm: no_helmet
+    __cam__2668__36b0ec25__no_helmet:
+      camera_id: '2668'
+      algorithm: no_helmet
+    __cam__2741__8dcdc700__no_helmet:
+      camera_id: '2741'
+      algorithm: no_helmet
+    __cam__1814__d42f809c__no_helmet:
+      camera_id: '1814'
+      algorithm: no_helmet
+    __cam__1815__0a3f49ae__no_helmet:
+      camera_id: '1815'
+      algorithm: no_helmet
