@@ -50,6 +50,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pyservicemaker import BatchMetadataOperator, osd
 from loguru import logger
 
+from server.config import resolve_conf_threshold
 from server.metadata import AttributeMeta, ObjectMeta
 from server.model_spec import KIND_CLASSIFIER, KIND_DETECTOR
 from server.alert.rules import RuleConfig, TRIGGER_PRESENCE, TRIGGER_VLM
@@ -92,6 +93,7 @@ class SafetyProbe(BatchMetadataOperator):
         person_uid: 锚点检测器（person）的 uid。
         person_conf_threshold: 全局 person 置信度门槛（低于视为噪声）。
         person_conf_by_source: {source_id: threshold}，相机级覆盖；缺省用全局值。
+        person_conf_schedule_by_source: {source_id: [(start, end, threshold)]}，北京时间时段覆盖。
         active_rules_by_source: {source_id: {rule_name}}，每路摄像头激活的规则。
     """
 
@@ -103,6 +105,7 @@ class SafetyProbe(BatchMetadataOperator):
                  person_uid: int = 1,
                  person_conf_threshold: float = 0.6,
                  person_conf_by_source: dict[int, float] | None = None,
+                 person_conf_schedule_by_source: dict[int, list[tuple[int, int, float]]] | None = None,
                  active_rules_by_source: dict[int, set[str]] | None = None,
                  health=None,
                  mux_width: int = 1920,
@@ -123,6 +126,7 @@ class SafetyProbe(BatchMetadataOperator):
         self._person_conf_threshold = person_conf_threshold
         # source_id → 相机级 person 阈值；缺省回退全局值。
         self._person_conf_by_source = person_conf_by_source or {}
+        self._person_conf_schedule_by_source = person_conf_schedule_by_source or {}
         self._active_rules_by_source = active_rules_by_source or {}
         self._all_rules = set(self._rules)
         # 区域标定期排障开关：记录「违规成立但人在区域外被淘汰」的命中。
@@ -182,6 +186,9 @@ class SafetyProbe(BatchMetadataOperator):
             active = self._active_rules_by_source.get(source_id, self._all_rules)
             person_conf_threshold = self._person_conf_by_source.get(
                 source_id, self._person_conf_threshold)
+            schedule = self._person_conf_schedule_by_source.get(source_id)
+            if schedule:
+                person_conf_threshold = resolve_conf_threshold(schedule, person_conf_threshold)
 
             active_detector_uids: set[int] = set()
             for rule_name in active:

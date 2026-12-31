@@ -39,6 +39,20 @@ RUN python3 -m pip install --no-cache-dir --break-system-packages \
 RUN python3 -m pip install --no-cache-dir --break-system-packages \
     --force-reinstall --no-deps opencv-python-headless==5.0.0.93
 
+# 修复 nvurisrcbin 重连 watcher 两个缺陷（见 deploy/patches）：
+# 1) 全局 3s 重连节流 + 同相位 1s 定时器导致部分无帧源永久饿死、永不重试；
+# 2) RTSP 建链慢/瞬时 400 触发 reset 时，watch_source_async_state_change 在
+#    state=NULL 分支提前移除 source_watch_id，该路不再重试直到整条管线重建。
+COPY deploy/patches/nvurisrcbin-reconnect-retry.patch /tmp/
+RUN cd /opt/nvidia/deepstream/deepstream-9.0/sources/gst-plugins/gst-nvurisrcbin \
+ && patch -p1 < /tmp/nvurisrcbin-reconnect-retry.patch \
+ && CUDA_VER="$(basename "$(readlink -f /usr/local/cuda)" | sed 's/^cuda-//')" \
+ && make CUDA_VER="$CUDA_VER" -j"$(nproc)" \
+ && install -m 0755 libnvdsgst_nvurisrcbin.so /opt/nvidia/deepstream/deepstream-9.0/lib/gst-plugins/libnvdsgst_nvurisrcbin.so \
+ && install -m 0755 libnvdsgst_nvurisrcbin.so /usr/lib/x86_64-linux-gnu/gstreamer-1.0/deepstream/libnvdsgst_nvurisrcbin.so \
+ && make clean CUDA_VER="$CUDA_VER" \
+ && rm -f /tmp/nvurisrcbin-reconnect-retry.patch
+
 COPY tools/ ./tools/
 COPY server/ ./server/
 

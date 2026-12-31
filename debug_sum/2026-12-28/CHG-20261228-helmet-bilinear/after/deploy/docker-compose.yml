@@ -1,0 +1,188 @@
+name: video-inspector
+
+services:
+  detector:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: safety-detector:latest
+    pull_policy: build
+    container_name: safety-detector
+    privileged: true
+    ipc: host                  # 对齐开发容器的共享内存机制（NVMM 跨进程内存）
+    shm_size: "2g"
+
+    # ===== 复刻 DevContainer 底层 `--gpus all` 的 CDI 挂载机制 =====
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, video, compute, utility]
+
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - NVIDIA_DRIVER_CAPABILITIES=all   # 开放包括 decoder/encoder 在内的全量能力
+
+    volumes:
+      - ./config.yaml:/app/deploy/config.yaml:ro
+      - ./models:/app/deploy/models:ro
+      - ./generated:/app/deploy/generated
+      - ./logs:/app/deploy/logs
+      - ../temp2:/app/temp2                # 巡检命中证据图落盘（vlm.audit_dump_dir）
+
+    ports:
+      - "18003:8554/tcp"
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    networks:
+      - safety-net
+
+    restart: unless-stopped
+
+  # ==========================================================================
+  # 双 GPU 双实例（split profile；默认不启动，旧 detector 保持默认与回退）
+  #   启动：docker compose --profile split up -d detector-a detector-b（顺序启动）
+  #   回退：docker compose stop detector-a detector-b && docker compose up -d detector
+  # 注意：privileged 会暴露全部 GPU，计算卡必须用 CUDA_VISIBLE_DEVICES 钉住；
+  #       device_ids 在此模式下无效。generated/ 由两实例共享，启动请间隔 20~30s，
+  #       避免同时重写 labels/INI（运行期只读，无冲突）。
+  # ==========================================================================
+  detector-a:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    # A 侧当前生产镜像已无 tag；固定新构建 tag，避免误用 B 的旧 latest。
+    image: safety-detector:a-20261125
+    pull_policy: build
+    container_name: safety-detector-a
+    profiles: ["split"]
+    privileged: true
+    ipc: host
+    shm_size: "2g"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, video, compute, utility]
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=0        # A 侧计算卡：物理 GPU0
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - SAFETY_CONFIG=/app/deploy/config.a.yaml
+      - SAFETY_RUNTIME_DIR=/app/deploy/runtime
+    volumes:
+      - ./config.a.yaml:/app/deploy/config.a.yaml:ro
+      - ./runtime-a:/app/deploy/runtime
+      - ./models:/app/deploy/models:ro
+      - ./generated:/app/deploy/generated
+      - ../tools/model_build.py:/app/tools/model_build.py:ro
+      - ./logs:/app/deploy/logs
+      - ../temp2:/app/temp2
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - safety-net
+    restart: unless-stopped
+
+  detector-b:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: safety-detector:latest
+    pull_policy: build
+    container_name: safety-detector-b
+    profiles: ["split"]
+    privileged: true
+    ipc: host
+    shm_size: "2g"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, video, compute, utility]
+    environment:
+      - NVIDIA_VISIBLE_DEVICES=all
+      - CUDA_VISIBLE_DEVICES=1        # B 侧计算卡：物理 GPU1
+      - NVIDIA_DRIVER_CAPABILITIES=all
+      - SAFETY_CONFIG=/app/deploy/config.b.yaml
+      - SAFETY_RUNTIME_DIR=/app/deploy/runtime
+    volumes:
+      - ./config.b.yaml:/app/deploy/config.b.yaml:ro
+      - ./runtime-b:/app/deploy/runtime
+      - ./models:/app/deploy/models:ro
+      - ./generated:/app/deploy/generated
+      - ../tools/model_build.py:/app/tools/model_build.py:ro
+      - ./logs:/app/deploy/logs
+      - ../temp2:/app/temp2
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - safety-net
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+    image: safety-api:latest
+    pull_policy: build
+    container_name: safety-api
+    profiles: ["split"]
+    environment:
+      - SAFETY_CONFIG_A=/app/deploy/config.a.yaml
+      - SAFETY_CONFIG_B=/app/deploy/config.b.yaml
+      - SAFETY_RUNTIME_A=/app/deploy/runtime-a
+      - SAFETY_RUNTIME_B=/app/deploy/runtime-b
+      - SAFETY_API_RUNTIME_DIR=/app/deploy/runtime-api
+      - SAFETY_MAX_CAMERAS_PER_NODE=50
+      - SAFETY_API_READ_ONLY=0
+      - SAFETY_API_KEY=${SAFETY_API_KEY:-}
+      - SAFETY_API_ALLOW_NO_AUTH=${SAFETY_API_ALLOW_NO_AUTH:-0}
+      - SAFETY_APPLY_TIMEOUT=${SAFETY_APPLY_TIMEOUT:-90}
+      - SAFETY_ICC_RTSP_TEMPLATE=${SAFETY_ICC_RTSP_TEMPLATE:-}
+    volumes:
+      - ./config.a.yaml:/app/deploy/config.a.yaml:rw
+      - ./config.b.yaml:/app/deploy/config.b.yaml:rw
+      - ./runtime-a:/app/deploy/runtime-a
+      - ./runtime-b:/app/deploy/runtime-b
+      - ./runtime-api:/app/deploy/runtime-api
+    ports:
+      - "127.0.0.1:18083:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  alert-receiver:
+    image: python:3.11-slim
+    container_name: alert-receiver
+    profiles: ["soak"]
+    working_dir: /app
+    command: >
+      sh -c "pip install --no-cache-dir loguru==0.7.3 &&
+             python3 -u /app/receiver.py --port 9999 --save-dir /app/alerts"
+    volumes:
+      - ../local/webhook_receiver.py:/app/receiver.py:ro
+      - ./alerts:/app/alerts
+    networks:
+      - safety-net
+    restart: unless-stopped
+
+networks:
+  safety-net:
+    driver: bridge

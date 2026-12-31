@@ -96,7 +96,7 @@ class ConfigStoreTest(unittest.TestCase):
         self.assertTrue(generated_rules)
         self.assertEqual(generated_rules[0].alert_type, "no_helmet")
 
-    def test_conf_threshold_per_camera(self):
+    def test_conf_threshold_is_readonly_via_api(self):
         self.assertEqual(self.store.get_camera("c1")["conf_threshold"], 0.6)
         candidate = self.store.create_camera({
             "id": "c2",
@@ -105,32 +105,93 @@ class ConfigStoreTest(unittest.TestCase):
             "algorithms": [{"id": "no_helmet"}],
         })
         self.store.write_raw(candidate)
-        self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.7)
-        self.assertEqual(candidate["cameras"][1]["conf_threshold"], 0.7)
-
-        candidate = self.store.update_camera("c2", {"conf_threshold": 0.72})
-        self.store.write_raw(candidate)
-        self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.72)
-
-        candidate = self.store.update_camera("c2", {"conf_threshold": None})
-        self.store.write_raw(candidate)
         self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.6)
         self.assertNotIn("conf_threshold", candidate["cameras"][1])
+
+        raw = self.store.read()
+        raw["cameras"][1]["conf_threshold"] = 0.72
+        self.store.write_raw(raw)
+        candidate = self.store.update_camera("c2", {"conf_threshold": 0.65, "name": "C2-new"})
+        self.store.write_raw(candidate)
+        self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.72)
+        self.assertEqual(self.store.get_camera("c2")["name"], "C2-new")
+        candidate = self.store.update_camera("c2", {"conf_threshold": None})
+        self.store.write_raw(candidate)
+        self.assertEqual(self.store.get_camera("c2")["conf_threshold"], 0.72)
 
         with self.assertRaises(ApiError) as ctx:
             self.store.update_camera("c2", {"conf_threshold": 1.2})
         self.assertEqual(ctx.exception.status, 400)
         self.assertIn("conf_threshold", ctx.exception.message)
 
-    def test_legacy_person_conf_threshold_read_and_write(self):
+    def test_legacy_person_conf_threshold_readonly_via_api(self):
         raw = self.store.read()
         raw["cameras"][0]["person_conf_threshold"] = 0.75
         self.store.write_raw(raw)
         self.assertEqual(self.store.get_camera("c1")["conf_threshold"], 0.75)
         candidate = self.store.update_camera("c1", {"person_conf_threshold": 0.8})
         self.store.write_raw(candidate)
-        self.assertEqual(self.store.get_camera("c1")["conf_threshold"], 0.8)
-        self.assertNotIn("person_conf_threshold", candidate["cameras"][0])
+        self.assertEqual(self.store.get_camera("c1")["conf_threshold"], 0.75)
+        self.assertEqual(candidate["cameras"][0]["person_conf_threshold"], 0.75)
+
+    def test_smoking_min_detection_count_readonly_via_api(self):
+        raw = _config()
+        raw["model"]["gies"]["smoke"] = {
+            "kind": "detector", "attach": "person",
+            "source": "models/smoke/best.pt", "uid": 7, "violation": "cigarette",
+        }
+        raw["rules"]["smoking"] = {
+            "gie": "smoke", "cooldown_seconds": 30,
+            "min_detection_count": 8, "attribute_threshold": 0.75,
+        }
+        rule_name = "__cam__c1__deadbeef__smoking"
+        raw["rules"][rule_name] = {
+            "gie": "smoke", "cooldown_seconds": 30, "min_detection_count": 5,
+            "attribute_threshold": 0.75, "display_name": "smoking", "alert_type": "smoking",
+        }
+        raw["api_meta"] = {"generated_rules": {
+            rule_name: {"camera_id": "c1", "algorithm": "smoking"},
+        }}
+        raw["cameras"][0]["active_rules"] = ["no_helmet", rule_name]
+        self.store.write_raw(raw)
+        self.assertEqual(
+            self.store.get_camera("c1")["algorithms"][1]["params"]["min_detection_count"], 5)
+
+        candidate = self.store.set_algorithms("c1", {"algorithms": [
+            {"id": "no_helmet"},
+            {"id": "smoking", "params": {
+                "cooldown_seconds": 45, "min_detection_count": 1,
+                "attribute_threshold": 0.75,
+            }},
+        ]})
+        self.store.write_raw(candidate)
+        smoking = self.store.get_camera("c1")["algorithms"][1]["params"]
+        self.assertEqual(smoking["min_detection_count"], 5)
+        self.assertEqual(smoking["cooldown_seconds"], 45)
+
+        # 只改只读参数且值与本地相同 => 配置保持不变（API 走 no-op）
+        current = self.store.read()
+        same = self.store.set_algorithms("c1", {"algorithms": [
+            {"id": "no_helmet"},
+            {"id": "smoking", "params": {
+                "cooldown_seconds": 45, "min_detection_count": 2,
+                "attribute_threshold": 0.75,
+            }},
+        ]})
+        self.assertEqual(same, current)
+
+        # 新绑定也不接受平台传入的 min_detection_count，回落到全局默认值
+        candidate = self.store.create_camera({
+            "id": "c3", "rtsp_url": "rtsp://u:p@host/s3",
+            "algorithms": [{"id": "smoking", "params": {"min_detection_count": 2}}],
+        })
+        self.store.write_raw(candidate)
+        self.assertEqual(
+            self.store.get_camera("c3")["algorithms"][0]["params"]["min_detection_count"], 8)
+
+        items = {item["id"]: item for item in self.store.list_algorithms()}
+        self.assertTrue(
+            items["smoking"]["params_schema"]["min_detection_count"].get("readonly"))
 
     def test_classifier_threshold_rejected(self):
         with self.assertRaises(ApiError) as ctx:

@@ -10,8 +10,10 @@ from __future__ import annotations
 import sys
 import threading
 import unittest
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -71,6 +73,29 @@ class TestWebhookAlerter(unittest.TestCase):
         ok, hits = self._run(500, "boom", retries=2)
         self.assertFalse(ok)
         self.assertEqual(len(hits), 3)
+
+    def test_timeout_is_not_retried_to_avoid_duplicate_alarm(self):
+        for exc in (TimeoutError("timed out"),
+                    urllib.error.URLError(TimeoutError("timed out"))):
+            with self.subTest(exc=type(exc).__name__):
+                alerter = WebhookAlerter("http://127.0.0.1:1/webhook",
+                                         timeout=1, retries=2)
+                with patch("urllib.request.urlopen", side_effect=exc) as mock_open:
+                    self.assertFalse(alerter.send(dict(self.PAYLOAD)))
+                    self.assertEqual(mock_open.call_count, 1)
+
+    def test_connection_refused_is_retried(self):
+        alerter = WebhookAlerter("http://127.0.0.1:1/webhook", timeout=1, retries=2)
+        exc = urllib.error.URLError(ConnectionRefusedError(111, "Connection refused"))
+        with patch("urllib.request.urlopen", side_effect=exc) as mock_open:
+            self.assertFalse(alerter.send(dict(self.PAYLOAD)))
+            self.assertEqual(mock_open.call_count, 3)
+
+    def test_unknown_error_is_not_retried(self):
+        alerter = WebhookAlerter("http://127.0.0.1:1/webhook", timeout=1, retries=2)
+        with patch("urllib.request.urlopen", side_effect=RuntimeError("connection reset")) as mock_open:
+            self.assertFalse(alerter.send(dict(self.PAYLOAD)))
+            self.assertEqual(mock_open.call_count, 1)
 
 
 if __name__ == "__main__":

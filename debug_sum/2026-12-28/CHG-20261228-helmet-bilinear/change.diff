@@ -1,0 +1,23 @@
+--- deploy/generated/helmet/helmet/1107-update/sgie_config.txt	2026-12-25 05:07:29.981168306 +0800
++++ debug_sum/2026-12-28/CHG-20261228-helmet-bilinear/after/deploy/generated/helmet/helmet/1107-update/sgie_config.txt	2026-12-28 14:53:49.853728687 +0800
+@@ -14,2 +14,3 @@
+ [property]
++scaling-filter=1
+ gpu-id=0
+--- tools/model_build.py	2026-10-28 10:38:23.096590001 +0800
++++ debug_sum/2026-12-28/CHG-20261228-helmet-bilinear/after/tools/model_build.py	2026-12-28 14:53:49.853728687 +0800
+@@ -341,2 +341,4 @@
+               .replace("{{operate_on_uid}}", str(operate_on_uid)))
++    if is_sgie_det and name == "helmet" and attach == "person":
++        ini = ini.replace("[property]", "[property]\nscaling-filter=1", 1)
+     ini_path = out_dir / ("sgie_config.txt" if (is_classify or is_sgie_det)
+--- deploy/docker-compose.yml	2026-12-24 09:16:05.415612662 +0800
++++ debug_sum/2026-12-28/CHG-20261228-helmet-bilinear/after/deploy/docker-compose.yml	2026-12-28 14:53:49.854728771 +0800
+@@ -83,2 +83,3 @@
+       - ./generated:/app/deploy/generated
++      - ../tools/model_build.py:/app/tools/model_build.py:ro
+       - ./logs:/app/deploy/logs
+@@ -120,2 +121,3 @@
+       - ./generated:/app/deploy/generated
++      - ../tools/model_build.py:/app/tools/model_build.py:ro
+       - ./logs:/app/deploy/logs

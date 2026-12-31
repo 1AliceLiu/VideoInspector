@@ -4,9 +4,11 @@ Webhook 告警推送
 - 支持超时和自动重试
 """
 
+import errno
 import hashlib
 import hmac
 import json
+import socket
 import time
 import urllib.request
 import urllib.error
@@ -14,6 +16,27 @@ import urllib.error
 from loguru import logger
 
 _LOG_BODY_LIMIT = 4096
+
+
+def _is_timeout(exc: BaseException) -> bool:
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return True
+    reason = getattr(exc, "reason", exc)
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return True
+    return "timed out" in str(reason).lower()
+
+
+def _retryable_connect_error(exc: urllib.error.URLError) -> bool:
+    """仅对明确未建立连接的错误重试；超时/连接中断可能已被平台接收，重试会重复入库。"""
+    if _is_timeout(exc):
+        return False
+    reason = exc.reason
+    if isinstance(reason, (ConnectionRefusedError, socket.gaierror)):
+        return True
+    return (isinstance(reason, OSError)
+            and getattr(reason, "errno", None) in (
+                errno.ECONNREFUSED, errno.EHOSTUNREACH, errno.ENETUNREACH))
 
 
 def _business_rejection(body: str) -> str | None:
@@ -113,12 +136,32 @@ class WebhookAlerter:
                     attempt + 1, self.retries + 1, e.code, e.reason,
                 )
             except urllib.error.URLError as e:
+                if _retryable_connect_error(e):
+                    logger.warning(
+                        "Webhook 连接未建立错误 (attempt={}/{}): {}",
+                        attempt + 1, self.retries + 1, e.reason,
+                    )
+                    continue
                 logger.warning(
-                    "Webhook 连接错误 (attempt={}/{}): {}",
-                    attempt + 1, self.retries + 1, e.reason,
+                    "Webhook 请求超时/连接中断，可能已被平台接收，不重试以避免重复告警 "
+                    "(event_id={}, alert_type={}): {}",
+                    event_id, alert_type, e.reason,
                 )
+                return False
             except Exception as e:
-                logger.error("Webhook 未知错误 (attempt={}/{}): {}", attempt + 1, self.retries + 1, e)
+                if _is_timeout(e):
+                    logger.warning(
+                        "Webhook 请求超时，可能已被平台接收，不重试以避免重复告警 "
+                        "(event_id={}, alert_type={}): {}",
+                        event_id, alert_type, e,
+                    )
+                else:
+                    logger.error(
+                        "Webhook 未知错误，请求状态不确定，不重试以避免重复告警 "
+                        "(event_id={}, alert_type={}): {}",
+                        event_id, alert_type, e,
+                    )
+                return False
 
         logger.error(
             "Webhook 发送失败（已达最大重试次数）: {} (event_id={}, alert_type={})",

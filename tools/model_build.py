@@ -339,6 +339,8 @@ def build_one(name: str, source: str, uid: int, kind: str, violation: str | None
               .replace("{{num_classes}}", str(num_classes))
               .replace("{{uid}}", str(uid))
               .replace("{{operate_on_uid}}", str(operate_on_uid)))
+    if is_sgie_det and name == "helmet" and attach == "person":
+        ini = ini.replace("[property]", "[property]\nscaling-filter=1", 1)
     ini_path = out_dir / ("sgie_config.txt" if (is_classify or is_sgie_det)
                           else "pgie_config.txt")
     ini_path.write_text(ini, encoding="utf-8")

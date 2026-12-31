@@ -1,0 +1,38 @@
+--- debug_sum/2026-12-28/2721-linear-fix/before.py	2026-12-28 13:52:30.352250216 +0800
++++ sandbox/helmet_abcd_bypass/video_segment_abcd.py	2026-12-28 14:12:36.719115004 +0800
+@@ -139,6 +139,7 @@
+                 continue
+             persons = []
+             raw = {k: [] for k in MODEL_KEYS}
++            rule_boxes = {k: [] for k in MODEL_KEYS}
+             for o in fm.object_items:
+                 uid = int(o.unique_component_id)
+                 bbox = _bbox_list(o.rect_params)
+@@ -147,7 +148,12 @@
+                 if uid == 1:
+                     persons.append({"conf": conf, "bbox": bbox, "label": label})
+                 elif uid in UID_TO_MODEL:
+-                    raw[UID_TO_MODEL[uid]].append(
++                    key = UID_TO_MODEL[uid]
++                    r = o.rect_params
++                    rect = (r.left, r.top, r.left + r.width, r.top + r.height)
++                    rule_boxes[key].append((label, conf, r.left + r.width / 2,
++                                            r.top + r.height / 2, rect))
++                    raw[key].append(
+                         {"class": label, "conf": round(conf, 4), "bbox": bbox})
+             persons.sort(key=lambda p: (p["bbox"][0], p["bbox"][1]))
+             wall_dt = self.state.video_start_dt + timedelta(seconds=pts_s)
+@@ -173,11 +179,8 @@
+                                and _center_in(p_bbox, b["bbox"])]
+                     hc, hb = _max_box(helmet_in)
+                     hdc, hdb = _max_box(head_in)
+-                    try:
+-                        vconf = SafetyProbe._match_violation(
+-                            pobj, boxes, VIOLATION_LABEL, ATTR_THRESHOLD)
+-                    except Exception:
+-                        vconf = None
++                    vconf = SafetyProbe._match_violation(
++                        pobj, rule_boxes[k], VIOLATION_LABEL, ATTR_THRESHOLD)
+                     model_info[k] = {
+                         "helmet_conf": hc,
+                         "helmet_bbox": hb,

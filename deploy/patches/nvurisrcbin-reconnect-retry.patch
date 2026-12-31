@@ -1,0 +1,99 @@
+--- a/gstdsnvurisrcbin.cpp
++++ b/gstdsnvurisrcbin.cpp
+@@ -1643,11 +1643,9 @@
+   GstDsNvUriSrcBin *src_bin = (GstDsNvUriSrcBin *) data;
+   struct timeval current_time;
+   gettimeofday (&current_time, NULL);
+-  static struct timeval last_reset_time_global = { 0, 0 };
+-
+-  gdouble time_diff_msec_since_last_reset =
+-      1000.0 * (current_time.tv_sec - last_reset_time_global.tv_sec) +
+-      (current_time.tv_usec - last_reset_time_global.tv_usec) / 1000.0;
++  gdouble time_diff_msec_since_last_reconnect =
++      1000.0 * (current_time.tv_sec - src_bin->last_reconnect_time.tv_sec) +
++      (current_time.tv_usec - src_bin->last_reconnect_time.tv_usec) / 1000.0;
+   if (src_bin->config->rtsp_reconnect_attempts == -1) {
+     src_bin->config->rtsp_reconnect_attempts = INT_MAX;
+   }
+@@ -1655,11 +1653,10 @@
+     guint time_since_last_reconnect_sec =
+         current_time.tv_sec - src_bin->last_reconnect_time.tv_sec;
+     if (time_since_last_reconnect_sec > (guint) src_bin->config->rtsp_reconnect_interval_sec) {
+-      if (time_diff_msec_since_last_reset > 3000) {
++      if (time_diff_msec_since_last_reconnect > 3000) {
+         if (src_bin->config->rtsp_reconnect_attempts == -1 ||
+            ++src_bin->config->num_rtsp_reconnects <=
+            src_bin->config->rtsp_reconnect_attempts){
+-          last_reset_time_global = current_time;
+           // source is still not up, reconfigure it again.
+           reset_source_pipeline (src_bin);
+         } else {
+@@ -1701,11 +1698,10 @@
+     if (src_bin->config->rtsp_reconnect_interval_sec > 0 &&
+         time_since_last_buf_sec >=
+         src_bin->config->rtsp_reconnect_interval_sec) {
+-      if (time_diff_msec_since_last_reset > 3000) {
++      if (time_diff_msec_since_last_reconnect > 3000) {
+         if (src_bin->config->rtsp_reconnect_attempts == -1 ||
+            ++src_bin->config->num_rtsp_reconnects <=
+            src_bin->config->rtsp_reconnect_attempts){
+-          last_reset_time_global = current_time;
+ 
+           GST_ELEMENT_WARNING (src_bin, STREAM, FAILED,
+               ("No data from source since last %u sec. Trying reconnection",
+@@ -1765,19 +1761,22 @@
+       gst_element_state_get_name (pending),
+       gst_element_state_change_return_get_name (ret));
+ 
++  // Bin is still changing state ASYNC (state can still read as NULL while the
++  // transition is in flight). Wait for some more time instead of treating it
++  // as a dead source.
++  if (ret == GST_STATE_CHANGE_ASYNC)
++    return TRUE;
++
+   if (state == GST_STATE_NULL){
+-      src_bin->reconfiguring = FALSE;
+-      if (src_bin->source_watch_id){
+-        g_source_remove (src_bin->source_watch_id);
+-      }
+-      src_bin->source_watch_id = 0;
++      /* Keep source_watch_id installed and leave reconfiguring=true so
++       * watch_source_status() retries reset_source_pipeline() every
++       * rtsp_reconnect_interval seconds. Removing the watch here after a
++       * failed/slow initial RTSP handshake permanently disables reconnect
++       * until the whole pipeline is rebuilt. */
++      src_bin->async_state_watch_running = FALSE;
+       return FALSE;
+   }
+ 
+-  // Bin is still changing state ASYNC. Wait for some more time.
+-  if (ret == GST_STATE_CHANGE_ASYNC)
+-    return TRUE;
+-
+   // Bin state change failed / failed to get state
+   if (ret == GST_STATE_CHANGE_FAILURE) {
+     src_bin->async_state_watch_running = FALSE;
+@@ -1814,6 +1813,11 @@
+   GstState pending = GST_STATE_VOID_PENDING;
+   GstStateChangeReturn ret ;
+ 
++  g_mutex_lock (&src_bin->bin_lock);
++  gettimeofday (&src_bin->last_buffer_time, NULL);
++  gettimeofday (&src_bin->last_reconnect_time, NULL);
++  g_mutex_unlock (&src_bin->bin_lock);
++
+   if (gst_element_set_state (GST_ELEMENT (src_bin->src_elem),
+           GST_STATE_NULL) == GST_STATE_CHANGE_FAILURE) {
+     GST_ERROR_OBJECT (src_bin, "Can't set source bin to NULL");
+@@ -1845,11 +1849,6 @@
+   }
+   g_print ("Resetting source %d, attempts: %d\n",src_bin->config->source_id,src_bin->config->num_rtsp_reconnects);
+ 
+-  g_mutex_lock (&src_bin->bin_lock);
+-  gettimeofday (&src_bin->last_buffer_time, NULL);
+-  gettimeofday (&src_bin->last_reconnect_time, NULL);
+-  g_mutex_unlock (&src_bin->bin_lock);
+-
+   if (src_bin->decodebin && gst_element_set_state (GST_ELEMENT (src_bin->decodebin),
+           GST_STATE_PLAYING) == GST_STATE_CHANGE_FAILURE) {
+     GST_ERROR_OBJECT (src_bin, "Can't set source bin to PLAYING");

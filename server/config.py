@@ -1,11 +1,56 @@
 #!/usr/bin/env python3
 """配置加载与校验（deploy/config.yaml）。"""
 
+import re
+import time
+
 import yaml
 from pathlib import Path
 
 from server.alert.rules import parse_rules, TRIGGER_PRESENCE, TRIGGER_VLM
 from server.model_spec import parse_gies, KIND_DETECTOR
+
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+_BEIJING_TZ_OFFSET = 8 * 3600  # 北京时间固定 UTC+8，无夏令时
+
+
+def parse_conf_schedule(cam: dict) -> list[tuple[int, int, float]]:
+    """解析相机级 person 阈值时段表（北京时间，start 含 / end 不含，可跨午夜）。"""
+    windows = []
+    for item in cam.get("conf_threshold_schedule") or []:
+        if not isinstance(item, dict):
+            raise ValueError("每项必须是对象")
+        start = _parse_hhmm(item.get("start"))
+        end = _parse_hhmm(item.get("end"))
+        if start == end:
+            raise ValueError("start 与 end 不能相同")
+        value = item.get("conf_threshold")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= value <= 1.0:
+            raise ValueError(f"conf_threshold 必须是 0~1 的数值，当前: {value!r}")
+        windows.append((start, end, float(value)))
+    return windows
+
+
+def _parse_hhmm(text) -> int:
+    m = _HHMM_RE.match(text) if isinstance(text, str) else None
+    if not m:
+        raise ValueError(f"时间必须是 HH:MM（北京时间），当前: {text!r}")
+    return int(m.group(1)) * 3600 + int(m.group(2)) * 60
+
+
+def resolve_conf_threshold(windows: list[tuple[int, int, float]],
+                           default: float, now: float | None = None) -> float:
+    """按北京时间返回当前生效的 person 阈值；无命中返回 default。"""
+    if not windows:
+        return float(default)
+    tod = ((time.time() if now is None else now) + _BEIJING_TZ_OFFSET) % 86400
+    for start, end, value in windows:
+        if start < end:
+            if start <= tod < end:
+                return value
+        elif tod >= start or tod < end:
+            return value
+    return float(default)
 
 
 def load_config(config_path: str) -> dict:
@@ -92,6 +137,19 @@ def validate_config(config: dict, path: Path):
                         f"cameras[{cam.get('id')}].{field} 必须是 0~1 的置信度阈值，"
                         f"当前: {cam_person_conf!r}"
                     )
+            schedule = cam.get("conf_threshold_schedule")
+            if schedule is not None:
+                if not isinstance(schedule, list):
+                    errors.append(
+                        f"cameras[{cam.get('id')}].conf_threshold_schedule 必须是列表"
+                    )
+                else:
+                    try:
+                        parse_conf_schedule(cam)
+                    except ValueError as exc:
+                        errors.append(
+                            f"cameras[{cam.get('id')}].conf_threshold_schedule 无效: {exc}"
+                        )
             active = cam.get("active_rules")
             if active is not None:
                 if not isinstance(active, list) or not active:
@@ -107,6 +165,37 @@ def validate_config(config: dict, path: Path):
             # presence 型规则的实际生效版本必须带区域：基础规则可作无 zones 的模板
             # （区域由按摄像头生成的 __cam__ 规则补上），但「某一路跑 presence 且无区域」
             # 等于「画面里出现任何人都是入侵」，必然刷屏 → 在启动期拒绝。
+            overrides = cam.get("algorithm_gies")
+            if overrides is not None:
+                if not isinstance(overrides, dict) or not overrides:
+                    errors.append(
+                        f"cameras[{cam.get('id')}].algorithm_gies 必须是非空对象"
+                    )
+                else:
+                    for alg_id, gie_name in overrides.items():
+                        base_rule = rules.get(alg_id)
+                        if base_rule is None or str(alg_id).startswith(generated_prefix):
+                            errors.append(
+                                f"cameras[{cam.get('id')}].algorithm_gies 引用了非基础算法: {alg_id}"
+                            )
+                            continue
+                        target = gies.get(gie_name) if isinstance(gie_name, str) else None
+                        if target is None:
+                            errors.append(
+                                f"cameras[{cam.get('id')}].algorithm_gies.{alg_id} "
+                                f"引用了未定义的模型: {gie_name!r}"
+                            )
+                            continue
+                        base_spec = gies.get(base_rule.gie)
+                        if base_spec is None:
+                            continue
+                        if target.kind != base_spec.kind or target.violation != base_spec.violation:
+                            errors.append(
+                                f"cameras[{cam.get('id')}].algorithm_gies.{alg_id}={gie_name} "
+                                f"必须与基础算法模型同类且违规类一致 "
+                                f"({base_spec.kind}/{base_spec.violation})"
+                            )
+
             for name in active:
                 rule = rules.get(name)
                 if rule is not None and rule.trigger == TRIGGER_PRESENCE and not rule.zones:

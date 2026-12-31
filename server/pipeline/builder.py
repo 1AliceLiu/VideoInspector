@@ -10,7 +10,7 @@ from pyservicemaker import Pipeline, Probe
 from server.alert.manager import AlertManager
 from server.alert.rules import parse_rules, TRIGGER_PRESENCE, TRIGGER_VLM
 from server.alert.webhook import WebhookAlerter
-from server.config import DEFAULT_RECONNECT
+from server.config import DEFAULT_RECONNECT, parse_conf_schedule
 from server.model_spec import KIND_CLASSIFIER, KIND_DETECTOR, anchor_uid, parse_gies
 from server.pipeline.frame_cache import FrameCache, add_evidence_capture
 from server.pipeline.ini_patch import anchor_ini_config
@@ -86,6 +86,11 @@ class PipelineBuilder:
             i: self._camera_conf_threshold(cam)
             for i, cam in enumerate(self.cameras)
         }
+        self.person_conf_schedule_by_source = {
+            i: parse_conf_schedule(cam)
+            for i, cam in enumerate(self.cameras)
+            if cam.get("conf_threshold_schedule")
+        }
 
     def _camera_conf_threshold(self, cam: dict) -> float:
         value = cam.get("conf_threshold")
@@ -108,6 +113,11 @@ class PipelineBuilder:
         }
         if overrides:
             logger.info("conf_threshold 相机级覆盖: {}", overrides)
+        if self.person_conf_schedule_by_source:
+            logger.info("conf_threshold 时段覆盖: {}", {
+                self.cameras[i]["id"]: self.cameras[i]["conf_threshold_schedule"]
+                for i in self.person_conf_schedule_by_source
+            })
         active = self._active_rules_by_source()
         out = cfg.get("output")
 
@@ -166,6 +176,7 @@ class PipelineBuilder:
                 person_uid=self.person_uid,
                 person_conf_threshold=self.person_conf_threshold,
                 person_conf_by_source=self.person_conf_by_source,
+                person_conf_schedule_by_source=self.person_conf_schedule_by_source,
                 active_rules_by_source=active, source_ids=ids,
                 health=health,
                 mux_width=MUX_WIDTH, mux_height=MUX_HEIGHT,

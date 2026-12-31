@@ -81,6 +81,7 @@ services:
       - ./runtime-a:/app/deploy/runtime
       - ./models:/app/deploy/models:ro
       - ./generated:/app/deploy/generated
+      - ../tools/model_build.py:/app/tools/model_build.py:ro
       - ./logs:/app/deploy/logs
       - ../temp2:/app/temp2
     extra_hosts:
@@ -118,6 +119,7 @@ services:
       - ./runtime-b:/app/deploy/runtime
       - ./models:/app/deploy/models:ro
       - ./generated:/app/deploy/generated
+      - ../tools/model_build.py:/app/tools/model_build.py:ro
       - ./logs:/app/deploy/logs
       - ../temp2:/app/temp2
     extra_hosts:
@@ -140,7 +142,7 @@ services:
       - SAFETY_RUNTIME_A=/app/deploy/runtime-a
       - SAFETY_RUNTIME_B=/app/deploy/runtime-b
       - SAFETY_API_RUNTIME_DIR=/app/deploy/runtime-api
-      - SAFETY_MAX_CAMERAS_PER_NODE=40
+      - SAFETY_MAX_CAMERAS_PER_NODE=50
       - SAFETY_API_READ_ONLY=0
       - SAFETY_API_KEY=${SAFETY_API_KEY:-}
       - SAFETY_API_ALLOW_NO_AUTH=${SAFETY_API_ALLOW_NO_AUTH:-0}

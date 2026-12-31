@@ -7,8 +7,14 @@ model:
       uid: 1
     helmet:
       kind: detector
-      source: models/helmet/1107-update/best.pt
+      attach: person
+      source: models/helmet/yolo26s_helm_finetune_D_lr3e5_20261223_1754/weights/best.pt
       uid: 3
+      violation: head
+    helmet_frame:
+      kind: detector
+      source: models/helmet/yolo26s_helm_finetune_D_lr3e5_20261223_1754/weights/best.pt
+      uid: 4
       violation: head
     harness_cls:
       kind: classifier
@@ -26,6 +32,12 @@ model:
       source: models/smoke/yolo26m_smoking_20260707_0224/weights/best.pt
       uid: 7
       violation: cigarette
+    lifejacket:
+      kind: detector
+      attach: person
+      source: models/lifejacket/lifejacket_yolo26s_ft_20261223_lr5e-5_freeze10/weights/best.pt
+      uid: 8
+      violation: no_wear
 rules:
   no_helmet:
     gie: helmet
@@ -46,44 +58,16 @@ rules:
   smoking:
     gie: smoke
     cooldown_seconds: 30
-    min_detection_count: 3
+    min_detection_count: 8
     attribute_threshold: 0.75
   intrusion:
     gie: person
     trigger: presence
-    cooldown_seconds: 0
+    cooldown_seconds: 30
     min_detection_count: 5
     vacant_frames: 50
     attribute_threshold: 0.5
     alert_type: intrusion
-  __cam__2633__20cc0e0c__no_helmet:
-    gie: helmet
-    cooldown_seconds: 60
-    min_detection_count: 8
-    attribute_threshold: 0.5
-    display_name: no_helmet
-    alert_type: no_helmet
-  __cam__2633__20cc0e0c__smoking:
-    gie: smoke
-    cooldown_seconds: 30
-    min_detection_count: 3
-    attribute_threshold: 0.75
-    display_name: smoking
-    alert_type: smoking
-  __cam__2635__6ae71ab6__no_helmet:
-    gie: helmet
-    cooldown_seconds: 60
-    min_detection_count: 8
-    attribute_threshold: 0.5
-    display_name: no_helmet
-    alert_type: no_helmet
-  __cam__2635__6ae71ab6__smoking:
-    gie: smoke
-    cooldown_seconds: 30
-    min_detection_count: 3
-    attribute_threshold: 0.75
-    display_name: smoking
-    alert_type: smoking
   __cam__2628__43e2c7a7__no_helmet:
     gie: helmet
     cooldown_seconds: 60
@@ -91,34 +75,6 @@ rules:
     attribute_threshold: 0.5
     display_name: no_helmet
     alert_type: no_helmet
-  __cam__1898__582f6c0f__no_helmet:
-    gie: helmet
-    cooldown_seconds: 60
-    min_detection_count: 8
-    attribute_threshold: 0.5
-    display_name: no_helmet
-    alert_type: no_helmet
-  __cam__1898__582f6c0f__intrusion:
-    gie: person
-    trigger: presence
-    cooldown_seconds: 0
-    min_detection_count: 5
-    vacant_frames: 50
-    attribute_threshold: 0.5
-    alert_type: intrusion
-    zones:
-    - id: z1
-      anchor: feet
-      points:
-      - - 0.0
-        - 0.0
-      - - 1.0
-        - 0.0
-      - - 1.0
-        - 1.0
-      - - 0.0
-        - 1.0
-    display_name: intrusion
   __cam__1817__0ec37ec6__no_helmet:
     gie: helmet
     cooldown_seconds: 60
@@ -129,7 +85,7 @@ rules:
   __cam__1817__0ec37ec6__intrusion:
     gie: person
     trigger: presence
-    cooldown_seconds: 0
+    cooldown_seconds: 30
     min_detection_count: 5
     vacant_frames: 50
     attribute_threshold: 0.5
@@ -147,20 +103,6 @@ rules:
       - - 0.0
         - 1.0
     display_name: intrusion
-  __cam__1731__78520f07__no_helmet:
-    gie: helmet
-    cooldown_seconds: 60
-    min_detection_count: 8
-    attribute_threshold: 0.5
-    display_name: no_helmet
-    alert_type: no_helmet
-  __cam__1731__78520f07__smoking:
-    gie: smoke
-    cooldown_seconds: 30
-    min_detection_count: 3
-    attribute_threshold: 0.75
-    display_name: smoking
-    alert_type: smoking
   __cam__1825__74c8aab1__no_helmet:
     gie: helmet
     cooldown_seconds: 60
@@ -168,20 +110,6 @@ rules:
     attribute_threshold: 0.5
     display_name: no_helmet
     alert_type: no_helmet
-  __cam__2644__5d17fd19__no_helmet:
-    gie: helmet
-    cooldown_seconds: 60
-    min_detection_count: 8
-    attribute_threshold: 0.5
-    display_name: no_helmet
-    alert_type: no_helmet
-  __cam__2644__5d17fd19__smoking:
-    gie: smoke
-    cooldown_seconds: 30
-    min_detection_count: 3
-    attribute_threshold: 0.75
-    display_name: smoking
-    alert_type: smoking
   __cam__2666__d2a8a1bd__no_helmet:
     gie: helmet
     cooldown_seconds: 60
@@ -217,6 +145,487 @@ rules:
     attribute_threshold: 0.5
     display_name: no_helmet
     alert_type: no_helmet
+  __cam__2662__e6af5948__no_helmet:
+    gie: helmet_frame
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__1385__a7ddd391__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__1731__78520f07__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__1731__78520f07__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__1918__f359a04d__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2172__e78e1c8a__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2633__20cc0e0c__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2633__20cc0e0c__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2635__6ae71ab6__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2635__6ae71ab6__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2644__5d17fd19__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2644__5d17fd19__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3035__0ac50903__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3350__741002b5__intrusion:
+    gie: person
+    trigger: presence
+    cooldown_seconds: 30
+    min_detection_count: 5
+    vacant_frames: 50
+    attribute_threshold: 0.5
+    alert_type: intrusion
+    zones:
+    - id: zone-1
+      anchor: feet
+      points:
+      - - 0.0
+        - 0.0
+      - - 1.0
+        - 0.0
+      - - 1.0
+        - 1.0
+      - - 0.0
+        - 1.0
+    display_name: intrusion
+  __cam__3350__741002b5__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__3350__741002b5__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__3350__741002b5__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3351__f99b2c93__intrusion:
+    gie: person
+    trigger: presence
+    cooldown_seconds: 30
+    min_detection_count: 5
+    vacant_frames: 50
+    attribute_threshold: 0.5
+    alert_type: intrusion
+    zones:
+    - id: zone-1
+      anchor: feet
+      points:
+      - - 0.0
+        - 0.0
+      - - 1.0
+        - 0.0
+      - - 1.0
+        - 1.0
+      - - 0.0
+        - 1.0
+    display_name: intrusion
+  __cam__3351__f99b2c93__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__3351__f99b2c93__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__3351__f99b2c93__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3352__77caf4ed__intrusion:
+    gie: person
+    trigger: presence
+    cooldown_seconds: 30
+    min_detection_count: 5
+    vacant_frames: 50
+    attribute_threshold: 0.5
+    alert_type: intrusion
+    zones:
+    - id: zone-1
+      anchor: feet
+      points:
+      - - 0.0
+        - 0.0
+      - - 1.0
+        - 0.0
+      - - 1.0
+        - 1.0
+      - - 0.0
+        - 1.0
+    display_name: intrusion
+  __cam__3352__77caf4ed__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__3352__77caf4ed__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__3352__77caf4ed__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__671__97e01b6f__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2829__a464de5c__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__1898__582f6c0f__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__1898__582f6c0f__intrusion:
+    gie: person
+    trigger: presence
+    cooldown_seconds: 30
+    min_detection_count: 5
+    vacant_frames: 50
+    attribute_threshold: 0.5
+    alert_type: intrusion
+    zones:
+    - id: z1
+      anchor: feet
+      points:
+      - - 0.996839
+        - 0.199737
+      - - 0.996839
+        - 0.996464
+      - - 0.287671
+        - 0.996464
+      - - 0.272919
+        - 0.826271
+      - - 0.258166
+        - 0.581268
+      - - 0.286617
+        - 0.416686
+      - - 0.344573
+        - 0.310082
+      - - 0.340358
+        - 0.216569
+      - - 0.308746
+        - 0.194126
+      - - 0.316122
+        - 0.130538
+      - - 0.37197
+        - 0.104354
+      - - 0.42255
+        - 0.098743
+      - - 0.556375
+        - 0.089392
+      - - 0.695469
+        - 0.089392
+      - - 0.776607
+        - 0.095003
+      - - 0.888303
+        - 0.121186
+      - - 0.975764
+        - 0.162332
+    display_name: intrusion
+  no_life_jacket:
+    gie: lifejacket
+    cooldown_seconds: 120
+    min_detection_count: 8
+    attribute_threshold: 0.65
+    display_name: no_life_jacket
+    alert_type: no_life_jacket
+  __cam__2766__40caafd2__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2766__40caafd2__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2766__40caafd2__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__2869__55c9bab6__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2869__55c9bab6__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2869__55c9bab6__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__2869__55c9bab6__intrusion:
+    gie: person
+    trigger: presence
+    cooldown_seconds: 30
+    min_detection_count: 5
+    vacant_frames: 50
+    attribute_threshold: 0.5
+    alert_type: intrusion
+    zones:
+    - id: zone-1
+      anchor: feet
+      points:
+      - - 0.0
+        - 0.0
+      - - 1.0
+        - 0.0
+      - - 1.0
+        - 1.0
+      - - 0.0
+        - 1.0
+    display_name: intrusion
+  __cam__2895__2d22ac1d__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2895__2d22ac1d__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2895__2d22ac1d__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__2897__933f5957__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__2897__933f5957__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__2897__933f5957__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__3038__36ea58fb__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3038__36ea58fb__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__3038__36ea58fb__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__3079__5abe5bad__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3079__5abe5bad__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__3079__5abe5bad__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__3254__9a8388c7__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3254__9a8388c7__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__3254__9a8388c7__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
+  __cam__3283__28f80763__smoking:
+    gie: smoke
+    cooldown_seconds: 30
+    min_detection_count: 3
+    attribute_threshold: 0.75
+    display_name: smoking
+    alert_type: smoking
+  __cam__3283__28f80763__no_helmet:
+    gie: helmet
+    cooldown_seconds: 60
+    min_detection_count: 8
+    attribute_threshold: 0.5
+    display_name: no_helmet
+    alert_type: no_helmet
+  __cam__3283__28f80763__no_vest:
+    gie: vest_cls
+    cooldown_seconds: 300
+    min_detection_count: 15
+    attribute_threshold: 0.8
+    display_name: no_vest
+    alert_type: no_vest
 webhook:
   url: http://192.168.1.24:6034/protal/ai-alarm/webhook
   timeout: 10
@@ -266,7 +675,7 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1001723
   enabled: true
   active_rules:
-  - smoking
+  - __cam__1385__a7ddd391__smoking
   source_mode: direct
 - id: '1439'
   name: '1439'
@@ -294,13 +703,13 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002660
   enabled: true
   active_rules:
-  - smoking
+  - __cam__1918__f359a04d__smoking
 - id: '2172'
   name: ST_FX_DO_WE_2172
   rtsp_url: rtsp://118.140.234.166:8554/dahua2172
   enabled: true
   active_rules:
-  - smoking
+  - __cam__2172__e78e1c8a__smoking
 - id: '2201'
   name: '2201'
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002609
@@ -356,6 +765,8 @@ cameras:
   active_rules:
   - no_helmet
   - no_vest
+  source_mode: direct
+  conf_threshold: 0.7
 - id: '2676'
   name: AI Camera2676
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003185
@@ -363,6 +774,7 @@ cameras:
   active_rules:
   - no_helmet
   - no_vest
+  source_mode: direct
 - id: '2741'
   name: AI Camera2741
   rtsp_url: rtsp://118.140.234.166:8554/dahua1003234
@@ -387,7 +799,7 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1000330
   enabled: true
   active_rules:
-  - smoking
+  - __cam__671__97e01b6f__smoking
 - id: '762'
   name: AI Camera0762
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002221
@@ -453,16 +865,18 @@ cameras:
   source_mode: direct
 - id: '2662'
   name: AI Camera2662
-  enabled: false
+  enabled: true
   device_code: null
   channel_no: null
   source_mode: direct
   rtsp_url: rtsp://123.136.1.10:8554/dahua/041062
   active_rules:
-  - no_helmet
+  - __cam__2662__e6af5948__no_helmet
+  algorithm_gies:
+    no_helmet: helmet_frame
 - id: '2664'
   name: AI Camera2664
-  enabled: false
+  enabled: true
   device_code: null
   channel_no: null
   source_mode: direct
@@ -471,7 +885,7 @@ cameras:
   - no_helmet
 - id: '2720'
   name: AI Camera2720
-  enabled: false
+  enabled: true
   device_code: null
   channel_no: null
   source_mode: direct
@@ -517,6 +931,172 @@ cameras:
   rtsp_url: rtsp://118.140.234.166:8554/dahua1002042
   active_rules:
   - __cam__1815__0a3f49ae__no_helmet
+- id: '3035'
+  name: Shipyard-Block A (3035)
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/131060
+  active_rules:
+  - __cam__3035__0ac50903__smoking
+- id: '3038'
+  name: '3038'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/131068
+  active_rules:
+  - __cam__3038__36ea58fb__smoking
+  - __cam__3038__36ea58fb__no_helmet
+  - __cam__3038__36ea58fb__no_vest
+  - no_life_jacket
+- id: '3079'
+  name: '3079'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/1310108
+  active_rules:
+  - __cam__3079__5abe5bad__smoking
+  - __cam__3079__5abe5bad__no_helmet
+  - __cam__3079__5abe5bad__no_vest
+  - no_life_jacket
+- id: '2897'
+  name: '2897'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/1410377
+  active_rules:
+  - __cam__2897__933f5957__smoking
+  - __cam__2897__933f5957__no_helmet
+  - __cam__2897__933f5957__no_vest
+  - no_life_jacket
+- id: '2895'
+  name: '2895'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/1410370
+  active_rules:
+  - __cam__2895__2d22ac1d__smoking
+  - __cam__2895__2d22ac1d__no_helmet
+  - __cam__2895__2d22ac1d__no_vest
+  - no_life_jacket
+- id: '2766'
+  name: '2766'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/1410373
+  active_rules:
+  - __cam__2766__40caafd2__smoking
+  - __cam__2766__40caafd2__no_helmet
+  - __cam__2766__40caafd2__no_vest
+  - no_life_jacket
+  conf_threshold: 0.7
+- id: '2869'
+  name: '2869'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/1410311
+  active_rules:
+  - __cam__2869__55c9bab6__smoking
+  - __cam__2869__55c9bab6__no_helmet
+  - __cam__2869__55c9bab6__no_vest
+  - __cam__2869__55c9bab6__intrusion
+  - no_life_jacket
+- id: '3254'
+  name: '3254'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/1310164
+  active_rules:
+  - __cam__3254__9a8388c7__smoking
+  - __cam__3254__9a8388c7__no_helmet
+  - __cam__3254__9a8388c7__no_vest
+  - no_life_jacket
+  conf_threshold: 0.6
+  conf_threshold_schedule:
+  - start: '18:00'
+    end: 06:00
+    conf_threshold: 0.7
+- id: '3283'
+  name: '3283'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/1310195
+  active_rules:
+  - __cam__3283__28f80763__smoking
+  - __cam__3283__28f80763__no_helmet
+  - __cam__3283__28f80763__no_vest
+  - no_life_jacket
+- id: '3350'
+  name: '3350'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/491034
+  active_rules:
+  - __cam__3350__741002b5__intrusion
+  - __cam__3350__741002b5__no_helmet
+  - __cam__3350__741002b5__no_vest
+  - __cam__3350__741002b5__smoking
+- id: '3351'
+  name: '3351'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/491035
+  active_rules:
+  - __cam__3351__f99b2c93__intrusion
+  - __cam__3351__f99b2c93__no_helmet
+  - __cam__3351__f99b2c93__no_vest
+  - __cam__3351__f99b2c93__smoking
+- id: '3352'
+  name: '3352'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/491036
+  active_rules:
+  - __cam__3352__77caf4ed__intrusion
+  - __cam__3352__77caf4ed__no_helmet
+  - __cam__3352__77caf4ed__no_vest
+  - __cam__3352__77caf4ed__smoking
+- id: '2671'
+  name: '2671'
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/041068
+  active_rules:
+  - no_helmet
+- id: '2829'
+  name: Zoomed Camera (2829)
+  enabled: true
+  device_code: null
+  channel_no: null
+  source_mode: direct
+  rtsp_url: rtsp://123.136.1.10:8554/dahua/041079
+  active_rules:
+  - __cam__2829__a464de5c__no_helmet
 source:
   rtsp_protocol: 4
   drop_frame_interval: 2
@@ -539,48 +1119,18 @@ log:
   out_of_zone: false
 api_meta:
   generated_rules:
-    __cam__2633__20cc0e0c__no_helmet:
-      camera_id: '2633'
-      algorithm: no_helmet
-    __cam__2633__20cc0e0c__smoking:
-      camera_id: '2633'
-      algorithm: smoking
-    __cam__2635__6ae71ab6__no_helmet:
-      camera_id: '2635'
-      algorithm: no_helmet
-    __cam__2635__6ae71ab6__smoking:
-      camera_id: '2635'
-      algorithm: smoking
     __cam__2628__43e2c7a7__no_helmet:
       camera_id: '2628'
       algorithm: no_helmet
-    __cam__1898__582f6c0f__no_helmet:
-      camera_id: '1898'
-      algorithm: no_helmet
-    __cam__1898__582f6c0f__intrusion:
-      camera_id: '1898'
-      algorithm: intrusion
     __cam__1817__0ec37ec6__no_helmet:
       camera_id: '1817'
       algorithm: no_helmet
     __cam__1817__0ec37ec6__intrusion:
       camera_id: '1817'
       algorithm: intrusion
-    __cam__1731__78520f07__no_helmet:
-      camera_id: '1731'
-      algorithm: no_helmet
-    __cam__1731__78520f07__smoking:
-      camera_id: '1731'
-      algorithm: smoking
     __cam__1825__74c8aab1__no_helmet:
       camera_id: '1825'
       algorithm: no_helmet
-    __cam__2644__5d17fd19__no_helmet:
-      camera_id: '2644'
-      algorithm: no_helmet
-    __cam__2644__5d17fd19__smoking:
-      camera_id: '2644'
-      algorithm: smoking
     __cam__2666__d2a8a1bd__no_helmet:
       camera_id: '2666'
       algorithm: no_helmet
@@ -596,3 +1146,165 @@ api_meta:
     __cam__1815__0a3f49ae__no_helmet:
       camera_id: '1815'
       algorithm: no_helmet
+    __cam__2662__e6af5948__no_helmet:
+      camera_id: '2662'
+      algorithm: no_helmet
+    __cam__1385__a7ddd391__smoking:
+      camera_id: '1385'
+      algorithm: smoking
+    __cam__1731__78520f07__no_helmet:
+      camera_id: '1731'
+      algorithm: no_helmet
+    __cam__1731__78520f07__smoking:
+      camera_id: '1731'
+      algorithm: smoking
+    __cam__1918__f359a04d__smoking:
+      camera_id: '1918'
+      algorithm: smoking
+    __cam__2172__e78e1c8a__smoking:
+      camera_id: '2172'
+      algorithm: smoking
+    __cam__2633__20cc0e0c__no_helmet:
+      camera_id: '2633'
+      algorithm: no_helmet
+    __cam__2633__20cc0e0c__smoking:
+      camera_id: '2633'
+      algorithm: smoking
+    __cam__2635__6ae71ab6__no_helmet:
+      camera_id: '2635'
+      algorithm: no_helmet
+    __cam__2635__6ae71ab6__smoking:
+      camera_id: '2635'
+      algorithm: smoking
+    __cam__2644__5d17fd19__no_helmet:
+      camera_id: '2644'
+      algorithm: no_helmet
+    __cam__2644__5d17fd19__smoking:
+      camera_id: '2644'
+      algorithm: smoking
+    __cam__3035__0ac50903__smoking:
+      camera_id: '3035'
+      algorithm: smoking
+    __cam__3350__741002b5__intrusion:
+      camera_id: '3350'
+      algorithm: intrusion
+    __cam__3350__741002b5__no_helmet:
+      camera_id: '3350'
+      algorithm: no_helmet
+    __cam__3350__741002b5__no_vest:
+      camera_id: '3350'
+      algorithm: no_vest
+    __cam__3350__741002b5__smoking:
+      camera_id: '3350'
+      algorithm: smoking
+    __cam__3351__f99b2c93__intrusion:
+      camera_id: '3351'
+      algorithm: intrusion
+    __cam__3351__f99b2c93__no_helmet:
+      camera_id: '3351'
+      algorithm: no_helmet
+    __cam__3351__f99b2c93__no_vest:
+      camera_id: '3351'
+      algorithm: no_vest
+    __cam__3351__f99b2c93__smoking:
+      camera_id: '3351'
+      algorithm: smoking
+    __cam__3352__77caf4ed__intrusion:
+      camera_id: '3352'
+      algorithm: intrusion
+    __cam__3352__77caf4ed__no_helmet:
+      camera_id: '3352'
+      algorithm: no_helmet
+    __cam__3352__77caf4ed__no_vest:
+      camera_id: '3352'
+      algorithm: no_vest
+    __cam__3352__77caf4ed__smoking:
+      camera_id: '3352'
+      algorithm: smoking
+    __cam__671__97e01b6f__smoking:
+      camera_id: '671'
+      algorithm: smoking
+    __cam__2829__a464de5c__no_helmet:
+      camera_id: '2829'
+      algorithm: no_helmet
+    __cam__1898__582f6c0f__no_helmet:
+      camera_id: '1898'
+      algorithm: no_helmet
+    __cam__1898__582f6c0f__intrusion:
+      camera_id: '1898'
+      algorithm: intrusion
+    __cam__2766__40caafd2__smoking:
+      camera_id: '2766'
+      algorithm: smoking
+    __cam__2766__40caafd2__no_helmet:
+      camera_id: '2766'
+      algorithm: no_helmet
+    __cam__2766__40caafd2__no_vest:
+      camera_id: '2766'
+      algorithm: no_vest
+    __cam__2869__55c9bab6__smoking:
+      camera_id: '2869'
+      algorithm: smoking
+    __cam__2869__55c9bab6__no_helmet:
+      camera_id: '2869'
+      algorithm: no_helmet
+    __cam__2869__55c9bab6__no_vest:
+      camera_id: '2869'
+      algorithm: no_vest
+    __cam__2869__55c9bab6__intrusion:
+      camera_id: '2869'
+      algorithm: intrusion
+    __cam__2895__2d22ac1d__smoking:
+      camera_id: '2895'
+      algorithm: smoking
+    __cam__2895__2d22ac1d__no_helmet:
+      camera_id: '2895'
+      algorithm: no_helmet
+    __cam__2895__2d22ac1d__no_vest:
+      camera_id: '2895'
+      algorithm: no_vest
+    __cam__2897__933f5957__smoking:
+      camera_id: '2897'
+      algorithm: smoking
+    __cam__2897__933f5957__no_helmet:
+      camera_id: '2897'
+      algorithm: no_helmet
+    __cam__2897__933f5957__no_vest:
+      camera_id: '2897'
+      algorithm: no_vest
+    __cam__3038__36ea58fb__smoking:
+      camera_id: '3038'
+      algorithm: smoking
+    __cam__3038__36ea58fb__no_helmet:
+      camera_id: '3038'
+      algorithm: no_helmet
+    __cam__3038__36ea58fb__no_vest:
+      camera_id: '3038'
+      algorithm: no_vest
+    __cam__3079__5abe5bad__smoking:
+      camera_id: '3079'
+      algorithm: smoking
+    __cam__3079__5abe5bad__no_helmet:
+      camera_id: '3079'
+      algorithm: no_helmet
+    __cam__3079__5abe5bad__no_vest:
+      camera_id: '3079'
+      algorithm: no_vest
+    __cam__3254__9a8388c7__smoking:
+      camera_id: '3254'
+      algorithm: smoking
+    __cam__3254__9a8388c7__no_helmet:
+      camera_id: '3254'
+      algorithm: no_helmet
+    __cam__3254__9a8388c7__no_vest:
+      camera_id: '3254'
+      algorithm: no_vest
+    __cam__3283__28f80763__smoking:
+      camera_id: '3283'
+      algorithm: smoking
+    __cam__3283__28f80763__no_helmet:
+      camera_id: '3283'
+      algorithm: no_helmet
+    __cam__3283__28f80763__no_vest:
+      camera_id: '3283'
+      algorithm: no_vest

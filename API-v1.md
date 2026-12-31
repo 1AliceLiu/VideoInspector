@@ -1,12 +1,12 @@
 # 视频检测开放 API v1（待确认）
 
-> 版本：v1.7-draft
-> 日期：2026-12-18
+> 版本：v1.8-draft
+> 日期：2026-12-30
 > 状态：根据同事反馈修订，待最终确认
 > 说明：本文档只定义对外契约，不包含内部实现细节。
 > 当前交付版本 v0.2：已实现摄像头管理、算法绑定、区域限制（zones）与区域入侵（intrusion）、状态查询等接口；classifier 按摄像头 `profile` 暂未开放，详见 `package/README.md`。
 > B2 聚合模式：一个 API 合并 `config.a.yaml` / `config.b.yaml`，摄像头带 `node` 与 `algorithm_count`；支持新建摄像头和追加算法，写操作按摄像头自动路由到 A/B。
-> 本版同步生产变更：可绑定算法目录包含 `intrusion`（区域入侵，区域由接入方自定义）与 `no_harness`（harness 安全带 VLM 直接判定）；摄像头级阈值字段改为每路 `conf_threshold`。
+> 本版同步生产变更：可绑定算法目录包含 `intrusion`（区域入侵，区域由接入方自定义）、`no_harness`（harness 安全带 VLM 直接判定）与 `no_life_jacket`（救生衣识别）；摄像头级阈值字段为每路只读 `conf_threshold`；`smoking.min_detection_count` 为只读。
 
 ## 0. 接口总览
 
@@ -44,7 +44,8 @@
 - 新建摄像头可传 `node`；省略时自动放到 enabled 摄像头较少的一侧（平局放 `a`）。
 - 全局同一时刻只允许一个变更，A/B 写操作串行。
 - 跨节点重复 camera id 视为配置错误，API 拒绝启动或返回 `409 DUPLICATE_CAMERA`。
-- 可绑定算法以 `GET /v1/algorithms` 为准；当前目录包含 `intrusion`、`no_harness`（harness 安全带检测）、`no_helmet`、`no_vest`、`smoking`。绑定 `harness` 时使用规则 ID `no_harness`。
+- 可绑定算法以 `GET /v1/algorithms` 为准；当前目录包含 `intrusion`、`no_harness`（harness 安全带检测）、`no_helmet`、`no_life_jacket`（救生衣识别）、`no_vest`、`smoking`。绑定 `harness` 时使用规则 ID `no_harness`。
+- 摄像头配置支持可选的 `algorithm_gies: {<算法ID>: <模型GIE名>}`（如 `{"no_helmet": "helmet_frame"}`）做按摄像头 GIE 变体覆盖：绑定/修改该算法时生成的 `__cam__` 规则改用覆盖的 GIE（须与基础模型同类且违规类一致），算法 ID、参数和对外视图不变；未配置时保持默认 GIE。该字段只写在节点配置中，当前 API 写入算法时自动保留。
 
 示例：1195 在 A 节点，当前绑定 `no_helmet`、`no_vest`：
 
@@ -181,6 +182,19 @@
       }
     },
     {
+      "id": "no_life_jacket",
+      "display_name": "no_life_jacket",
+      "kind": "detector",
+      "model_version": "lifejacket/lifejacket_yolo26s_ft_20261223_lr5e-5_freeze10",
+      "params_schema": {
+        "cooldown_seconds": {"type": "number", "min": 0, "default": 120},
+        "min_detection_count": {"type": "integer", "min": 1, "default": 8},
+        "attribute_threshold": {"type": "number", "min": 0, "max": 1, "default": 0.65},
+        "zones": {"type": "array", "required": false,
+                  "note": "省略=全图；给出=仅区域内生效"}
+      }
+    },
+    {
       "id": "no_vest",
       "display_name": "no_vest",
       "kind": "classifier",
@@ -217,7 +231,7 @@
 | --- | --- | --- |
 | `cooldown_seconds` | 全部 | 同一摄像头同一规则的告警冷却秒数；可按摄像头单独设置。实际告警间隔还受 `min_detection_count` 与采样耗时影响，见下方 harness 说明 |
 | `min_detection_count` | 全部 | 连续多少帧命中才触发，越大越稳、越迟钝；`no_harness` 为连续 VLM 采样帧命中次数 |
-| `attribute_threshold` | detector 类（如 `no_helmet`、`smoking`） | 违规置信度门限，0~1 |
+| `attribute_threshold` | detector 类（如 `no_helmet`、`no_life_jacket`、`smoking`） | 违规置信度门限，0~1；`no_life_jacket` 默认 0.65（模型违规类 `no_wear`） |
 | `profile` | classifier 类（如 `no_vest`） | 严格程度档位：`loose` / `normal` / `strict`；**v0.2 暂未开放按摄像头配置**；`no_harness`（harness）走 VLM 直接判定，不使用本参数 |
 | `zones` | 全部（含 `intrusion`） | 空间作用域：归一化多边形列表。**省略 = 全图判定**；给出 = 仅区域内命中才告警。`intrusion` 必须给出，由接入方/同事平台按摄像头自定义监测区域 |
 | `vacant_frames` | 仅 `intrusion` | 离开去抖帧数：区域内连续 N 帧无人才算本次事件结束，等待下一次进入 |
@@ -271,6 +285,21 @@
 - 绑定 `no_harness` 需要部署侧开启 `harness.enabled=true` 且 VLM 服务可用；否则 operation 会失败并回滚。
 - 告警 payload 的 `objects[].attributes[].confidence` 为 VLM 违规置信度
   `confidence_no = 1 - p_compliant`；payload 额外携带 `vlm` 结论对象（见 Webhook 章节）。
+
+**救生衣检测（规则 ID：`no_life_jacket`）说明**：
+
+- 检测模型为二级 detector（`attach: person`，在 person 框上检测救生衣），模型类别为
+  `0=wear`、`1=no_wear`，违规类为 `no_wear`；`GET /v1/algorithms` 中 `id` 为
+  `no_life_jacket`，`kind` 为 `detector`，`model_version` 为
+  `lifejacket/lifejacket_yolo26s_ft_20261223_lr5e-5_freeze10`。
+- 默认参数：`attribute_threshold=0.65`（`no_wear` 置信度门限）、`min_detection_count=8`
+  （连续 8 帧命中触发）、`cooldown_seconds=120`（触发后冷却 120 秒）；省略 `zones` 即全图生效。
+- 告警 `alert_type` 为 `no_life_jacket`，`objects[].attributes[].class` 同为
+  `no_life_jacket`；`attributes[].confidence` 是 detector 输出的 `no_wear` 违规置信度
+  （不是 classifier 的固定 0.5 回退值）。当前该规则不经过 VLM 复核，命中后直接进入状态机推送。
+- 支持按摄像头覆盖 `cooldown_seconds`、`min_detection_count`、`attribute_threshold` 与 `zones`。
+  若某路使用基础规则默认值，可只传 `{"id": "no_life_jacket"}`（空 `params`）直接引用基础规则；
+  传入参数时生成该路 `__cam__...__no_life_jacket` 规则。
 
 **classifier 阈值说明**：分类器的阈值目前写死在模型配置里，v0.2 不支持按摄像头传任意数值，也不支持按摄像头选 `profile`；当前只支持 `cooldown_seconds` 和 `min_detection_count` 按摄像头调。`profile` 字段先保留在契约里，下一版再实现。实现时需要增加全局分类器实例，档位越多 GPU 开销越高，建议最多 3 档。
 
@@ -326,7 +355,7 @@
 | `channel_no` | string? | ICC 通道号，字符串以保留前导零，可选 |
 | `source_mode` | string | `direct` / `icc` / `forwarded`，默认 `direct` |
 | `rtsp_url` | string? | RTSP 地址；响应中密码脱敏。`direct`/`forwarded` 必填；`icc` 可省略，由后端拼接 |
-| `conf_threshold` | number | **每个摄像头独立的** person 置信度阈值（0~1，越大越严）；响应始终返回该路有效值（未单独配置时沿用部署默认，当前默认 0.6） |
+| `conf_threshold` | number | **每个摄像头独立的** person 置信度阈值（0~1，越大越严）；响应始终返回该路有效值（未单独配置时沿用部署默认，当前默认 0.6）；**只读**：由本地配置维护，API 写入会被忽略 |
 | `enabled` | boolean | 是否接入管线 |
 | `node` | string | 聚合模式下所属节点：`a` / `b` |
 | `algorithms` | object[] | 绑定的算法及按摄像头参数 |
@@ -441,7 +470,7 @@ Query：`enabled`、`algorithm`、`page`、`page_size`
 - `source_mode` 省略时：有 `rtsp_url` 视为 `direct`，只有 `device_code` + `channel_no` 视为 `icc`。
 - `source_mode=direct` / `forwarded`：`rtsp_url` 必填。
 - `source_mode=icc`：`device_code` + `channel_no` 必填；`rtsp_url` 可选，传了则以 `rtsp_url` 为准，否则后端按 ICC 模板拼接。
-- `conf_threshold` 可选，按摄像头设置 person 检测阈值（0~1，越大越严）；省略时使用部署默认值（当前 0.6）。每个摄像头响应始终返回该路有效的 `conf_threshold`。
+- `conf_threshold` 为只读字段（由本地配置维护）；API 创建时传入会被忽略，使用部署默认值（当前 0.6）。每个摄像头响应始终返回该路有效的 `conf_threshold`。
 - `enabled` 默认 `true`。建议接入新摄像头时先传 `false`，`probe` 通过后再 `PATCH` 启用。
 - 聚合模式可传 `"node": "a" | "b"` 指定节点；省略时放到当前 enabled 摄像头较少的一侧（平局放 `a`）。单节点部署忽略该字段。
 - 每个节点默认最多 40 路 enabled 摄像头，超出返回 `409 CAPACITY_EXCEEDED`。
@@ -487,7 +516,7 @@ Query：`enabled`、`algorithm`、`page`、`page_size`
 - 不能把最后一个 enabled 摄像头停用；请先启用另一路。
 - 切换 `source_mode`/`rtsp_url` 会触发重建；建议先 `PATCH enabled:false`，改完 `probe` 通过后再启用。
 - 如果把 `source_mode` 改为 `icc`，可以传 `"rtsp_url": null` 清掉旧的直连地址。
-- `conf_threshold` 传 `null` 可清除该路单独设置，恢复部署默认阈值（响应仍返回回退后的有效数值）。
+- `conf_threshold` / `person_conf_threshold` 为只读字段，API 修改（含传 `null`）会被忽略，响应保留当前有效值。
 
 ## 8. 删除摄像头
 
@@ -583,8 +612,8 @@ POST /v1/cameras/1195/algorithms
 | 参数 | 覆盖范围 | 备注 |
 | --- | --- | --- |
 | `cooldown_seconds` | 按摄像头 | 只影响该路告警节奏 |
-| `min_detection_count` | 按摄像头 | 复杂场景可调大，减少误报 |
-| `attribute_threshold` | 按摄像头，仅 detector 类 | 如 `no_helmet`、`smoking` |
+| `min_detection_count` | 按摄像头 | 复杂场景可调大，减少误报；**`smoking` 的该参数只读**，API 写入会被忽略并保留本地有效值 |
+| `attribute_threshold` | 按摄像头，仅 detector 类 | 如 `no_helmet`、`no_life_jacket`、`smoking`；`no_life_jacket` 默认 0.65 |
 | `profile` | 按摄像头，仅 classifier 类；v0.2 暂未开放 | `loose` / `normal` / `strict`，下一版实现 |
 | `zones` | 按摄像头，全部算法 | 归一化区域列表；省略=全图；`intrusion` 必须给出，见 9.2 |
 | `vacant_frames` | 按摄像头，仅 `intrusion` | 离开去抖帧数，见第 2 节 |
@@ -647,13 +676,29 @@ POST /v1/cameras/1195/algorithms
 ]}
 ```
 
+示例 5：绑定救生衣检测（`no_life_jacket`），按摄像头设置默认参数（`PUT` 为全量替换，需保留已有算法）：
+
+```json
+{"algorithms": [
+  {"id": "no_helmet", "params": {"cooldown_seconds": 60, "min_detection_count": 8, "attribute_threshold": 0.5}},
+  {"id": "no_life_jacket", "params": {"cooldown_seconds": 120, "min_detection_count": 8, "attribute_threshold": 0.65}}
+]}
+```
+
+若该路使用基础规则默认参数，也可追加时只传空参数：
+
+```json
+{"algorithms": [{"id": "no_life_jacket"}]}
+```
+
 规则：
 
 - `intrusion` 必须带 `zones`，缺少时返回 `400 CONFIG_INVALID`，不会进入变更流程；区域由同事平台按摄像头定义。
 - 区域顶点少于 3 个、坐标不在 0~1、多边形自交或超过 32 个顶点，返回 `422 INVALID_PARAM`，`message` 说明具体原因。
 - 响应中的 `zones` 统一为 `{id, anchor, points}` 形态；平台原始的 `RuleId/Points` 写入后也会被转换。
 - 更新区域：再次 `PUT` 完整的 `algorithms` 列表（全量替换）。去掉区域：该算法的 `params` 不再带 `zones`（`no_helmet` 会恢复全图判定）。
-- `no_harness` 仅在生产部署启用 harness 时可用；`intrusion` 与 `no_harness` 当前均为可供同事绑定的算法。
+- `no_harness` 仅在生产部署启用 harness 时可用；`intrusion`、`no_harness` 与 `no_life_jacket` 当前均为可供同事绑定的算法。
+- `no_life_jacket` 不要求 `zones`（省略=全图）；`attribute_threshold` 对应模型的 `no_wear` 违规类，默认 `0.65`。
 
 ## 10. 查询变更结果
 
@@ -787,6 +832,10 @@ Payload：
   `verdict`（`no_harness`/`wearing`）、`model`、`p_compliant`、`p_color`、`p_color_full`、
   `p_color_torso`、`p_style`、`confidence_no`、`wear_threshold`。该对象仅 VLM 直接判定规则携带，
   `objects[].attributes[].confidence` 取 `confidence_no`（即 `1 - p_compliant`）。
+- `alert_type: "no_life_jacket"` 表示未穿救生衣检测告警；`objects` 只包含携带
+  `no_life_jacket` 违规属性的 person，`objects[].attributes[].class` 为 `no_life_jacket`，
+  `objects[].attributes[].confidence` 为 detector 输出的 `no_wear` 违规置信度；不携带 `vlm` 对象
+  （除非该规则另行加入 VLM 复核配置）。
 
 ## 14. v1 不包含
 
@@ -823,3 +872,4 @@ Payload：
 | 2026-12-14 | v1.5-draft | 每节点 enabled 上限由 32 调整为 40（`SAFETY_MAX_CAMERAS_PER_NODE`） |
 | 2026-12-14 | v1.6-draft | `GET /healthz` 与 `GET /v1/cameras` 顶层增加 `max_cameras_per_node` 整数字段（`GET /healthz` 与 `GET /v1/cameras` 均已返回，交付文档同步到 40 上限） |
 | 2026-12-18 | v1.7-draft | 同步生产开放接口：可绑定算法目录补齐 `intrusion` 与 `no_harness`（harness 安全带 VLM 直接判定）；`intrusion` 监测区域开放由同事平台通过 `params.zones` 自定义（含整画面示例）；摄像头阈值字段由旧名 `person_conf_threshold` 改为每路 `conf_threshold`（响应始终返回有效值）；补充按摄像头调 `cooldown_seconds`/`min_detection_count` 的告警频率说明（`GET /v1/algorithms` 参数 schema 同步带 note）、`no_harness` 的 VLM 参数/采样间隔说明、Webhook `vlm` 字段及 `max_cameras_per_node` 文档同步 |
+| 2026-12-30 | v1.8-draft | 新增可绑定算法 `no_life_jacket`（救生衣识别，detector，模型 `lifejacket/lifejacket_yolo26s_ft_20261223_lr5e-5_freeze10`，违规类 `no_wear`；默认 `cooldown_seconds=120`、`min_detection_count=8`、`attribute_threshold=0.65`，全图生效）；同步 `GET /v1/algorithms` 参数 schema、算法说明、绑定示例与 Webhook `no_life_jacket` 告警语义；文档同步 `conf_threshold` 只读与 `smoking.min_detection_count` 只读说明 |

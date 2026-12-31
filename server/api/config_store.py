@@ -31,6 +31,8 @@ GENERATED_PREFIX = "__cam__"
 CAMERA_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ALLOWED_PARAMS = ("cooldown_seconds", "min_detection_count", "attribute_threshold",
                   "zones", "vacant_frames")
+# 平台只读参数：由本地配置维护，API 写入时忽略（保留当前有效值）
+READONLY_PARAMS = {"smoking": frozenset({"min_detection_count"})}
 MAX_HISTORY = 20
 MAX_CAMERAS = 64  # 与 tools/model_build.py 的引擎 max_batch 一致
 
@@ -183,6 +185,11 @@ class ConfigStore:
                              "no_harness 为连续 VLM 采样帧数"),
                 },
             }
+            if name in READONLY_PARAMS:
+                for param in READONLY_PARAMS[name]:
+                    if param in schema:
+                        schema[param]["readonly"] = True
+                        schema[param]["note"] = "只读：由本地配置维护，API 不可修改"
             gie_kind = gie.kind if gie is not None else None
             trigger = (rule or {}).get("trigger")
             presence = trigger == TRIGGER_PRESENCE
@@ -278,14 +285,7 @@ class ConfigStore:
                     "enabled"):
             if key in payload:
                 cam[key] = payload[key]
-        if "conf_threshold" in payload or "person_conf_threshold" in payload:
-            value = (payload["conf_threshold"] if "conf_threshold" in payload
-                     else payload["person_conf_threshold"])
-            cam.pop("person_conf_threshold", None)
-            if value is None:
-                cam.pop("conf_threshold", None)   # null = 恢复默认阈值
-            else:
-                cam["conf_threshold"] = float(value)
+        # conf_threshold/person_conf_threshold 为本地只读字段：API 写入忽略，保留现有值。
 
         # ICC 模式下改了设备/通道但没显式给 URL 时，清掉旧 URL 让后端按模板重拼；
         # 切到直连/转发模式则必须同时提供新的 rtsp_url。
@@ -446,11 +446,7 @@ class ConfigStore:
             "source_mode": payload.get("source_mode"),
             "rtsp_url": payload.get("rtsp_url"),
         }
-        threshold = payload.get("conf_threshold")
-        if threshold is None:
-            threshold = payload.get("person_conf_threshold")
-        if threshold is not None:
-            cam["conf_threshold"] = float(threshold)
+        # conf_threshold/person_conf_threshold 为本地只读字段：创建时忽略，回落到部署默认值。
         self._normalize_source(cam)
         return cam
 
@@ -495,6 +491,11 @@ class ConfigStore:
 
         rules = raw.setdefault("rules", {})
         gies = parse_gies((raw.get("model") or {}).get("gies"))
+        existing_smoke_min = None
+        for alg in self._camera_view(raw, cam, {}).get("algorithms") or []:
+            if alg.get("id") == "smoking":
+                existing_smoke_min = (alg.get("params") or {}).get("min_detection_count")
+                break
         self._remove_generated_rules(raw, str(cam["id"]))
         meta = raw.setdefault("api_meta", {}).setdefault("generated_rules", {})
         active = []
@@ -525,7 +526,27 @@ class ConfigStore:
 
             self._validate_params(alg_id, gie.kind, params,
                                   trigger=(base.get("trigger") or "violation"))
-            if not params:
+            readonly = READONLY_PARAMS.get(alg_id)
+            if readonly:
+                params = dict(params)
+                for param in readonly:
+                    params.pop(param, None)
+                if (alg_id == "smoking" and existing_smoke_min is not None
+                        and existing_smoke_min != base.get("min_detection_count")):
+                    params["min_detection_count"] = existing_smoke_min
+            target_gie = base.get("gie")
+            overrides = cam.get("algorithm_gies")
+            override = overrides.get(alg_id) if isinstance(overrides, dict) else None
+            if override is not None:
+                target_spec = gies.get(override) if isinstance(override, str) else None
+                if (target_spec is None or target_spec.kind != gie.kind
+                        or target_spec.violation != gie.violation):
+                    raise ApiError(
+                        422, "INVALID_GIE_VARIANT",
+                        f"算法 {alg_id} 的 GIE 变体不存在或与基础模型不兼容: {override!r}",
+                    )
+                target_gie = override
+            if not params and target_gie == base.get("gie"):
                 active.append(alg_id)
                 continue
             if "zones" in params:
@@ -535,6 +556,7 @@ class ConfigStore:
             digest = hashlib.sha1(str(cam["id"]).encode("utf-8")).hexdigest()[:8]
             gen_name = f"{GENERATED_PREFIX}{token}__{digest}__{alg_id}"
             rule = copy.deepcopy(base)
+            rule["gie"] = target_gie
             rule.update(params)
             rule["display_name"] = base.get("display_name") or alg_id
             rule["alert_type"] = base.get("alert_type") or alg_id
